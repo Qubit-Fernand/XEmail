@@ -1,0 +1,3470 @@
+<!--
+  Copyright (c) 2026 Peking University & Beijing Siliconheart Technology Co., Ltd.
+  XEmail is licensed under Mulan PSL v2.
+  See http://license.coscl.org.cn/MulanPSL2 for terms.
+
+  Phase 1 mobile UI. Self-contained single HTML like the desktop version,
+  but designed for a phone — one visible pane at a time, bottom toolbar
+  on the reading view, side-drawer for folders/accounts, pull-to-refresh
+  on the list, 100dvh so iOS Safari's URL bar doesn't eat content.
+
+  Reuses every /api/* the desktop UI already calls — no new backend
+  endpoints. Advanced features (compose, classification tuning, admin,
+  settings, multi-account deep edits) deliberately link to the desktop
+  pages (/settings, /?desktop=1) in Phase 1. Compose / reply / search
+  land in Phase 2.
+-->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#2563eb" />
+    <title>XEmail · 手机版</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        --bg: #f5f6f8;
+        --surface: #ffffff;
+        --surface-muted: #fafbfc;
+        --border: #e4e6eb;
+        --border-strong: #d4d7dd;
+        --text: #1f2328;
+        --text-muted: #6b7280;
+        --text-subtle: #9aa1ad;
+        --primary: #2563eb;
+        --primary-hover: #1d4ed8;
+        --primary-soft: #e8efff;
+        --danger: #dc2626;
+        --success: #16a34a;
+        --warning: #d97706;
+        --topbar-h: 52px;
+        --bottombar-h: 56px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1115;
+          --surface: #171a21;
+          --surface-muted: #1d2129;
+          --border: #2a2f3a;
+          --border-strong: #3a4151;
+          --text: #e5e7eb;
+          --text-muted: #9ca3af;
+          --text-subtle: #6b7280;
+          --primary: #3b82f6;
+          --primary-hover: #60a5fa;
+          --primary-soft: #1e2947;
+        }
+      }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        /* 100dvh honors iOS Safari's auto-shrinking URL bar; 100vh would
+           reserve space for the max-size URL bar and crop content when
+           it collapses. */
+        height: 100dvh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        font-size: 15px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        padding: 0;
+      }
+      a { color: var(--primary); text-decoration: none; }
+
+      /* ========== Top bar ========== */
+      .topbar {
+        height: var(--topbar-h);
+        padding: 0 8px;
+        padding-top: env(safe-area-inset-top);
+        height: calc(var(--topbar-h) + env(safe-area-inset-top));
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+        position: relative;
+        z-index: 20;
+      }
+      .topbar .icon-btn {
+        width: 40px;
+        height: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        font-size: 20px;
+        line-height: 1;
+        color: var(--text);
+      }
+      .topbar .icon-btn:active { background: var(--surface-muted); }
+      .topbar .title {
+        flex: 1;
+        min-width: 0;
+        font-size: 17px;
+        font-weight: 600;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding: 0 4px;
+      }
+      .topbar .title-sub {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--text-muted);
+        margin-top: 1px;
+      }
+
+      /* ========== Main scroll area ========== */
+      .main {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: contain;
+        background: var(--bg);
+      }
+      .main.with-bottombar {
+        /* reading view has fixed bottom toolbar, keep room for it */
+        padding-bottom: calc(
+          var(--bottombar-h) + env(safe-area-inset-bottom) + 20px
+        );
+      }
+
+      /* ========== Email list ========== */
+      .list-empty {
+        padding: 40px 20px;
+        text-align: center;
+        color: var(--text-subtle);
+        font-size: 14px;
+      }
+      .list-loading {
+        padding: 20px;
+        text-align: center;
+        color: var(--text-muted);
+        font-size: 13px;
+      }
+      .ptr-indicator {
+        height: 0;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+        font-size: 12px;
+        transition: height 0.15s ease;
+      }
+      .ptr-indicator.active { height: 44px; }
+      .mail-row {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        background: var(--surface);
+      }
+      .mail-row:active { background: var(--surface-muted); }
+      .mail-row.unread { background: var(--primary-soft); }
+      @media (prefers-color-scheme: dark) {
+        .mail-row.unread { background: var(--primary-soft); }
+      }
+      .mail-row .dot-col {
+        width: 10px;
+        padding-top: 7px;
+        flex-shrink: 0;
+      }
+      .mail-row .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--primary);
+      }
+      .mail-row.unread .dot { background: var(--primary); }
+      .mail-row:not(.unread) .dot { background: transparent; }
+      .mail-row .body-col {
+        flex: 1;
+        min-width: 0;
+      }
+      .mail-row .top-line {
+        display: flex;
+        gap: 6px;
+        align-items: baseline;
+        margin-bottom: 2px;
+      }
+      .mail-row .from {
+        font-weight: 600;
+        font-size: 15px;
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mail-row .time {
+        font-size: 12px;
+        color: var(--text-subtle);
+        flex-shrink: 0;
+      }
+      .mail-row .subject {
+        font-size: 14px;
+        margin: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mail-row .snippet {
+        font-size: 13px;
+        color: var(--text-muted);
+        margin-top: 2px;
+        max-height: 2.8em;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        word-break: break-word;
+      }
+      .mail-row .badges {
+        display: flex;
+        gap: 4px;
+        margin-top: 4px;
+      }
+      /* ⭐·待处理 — loud red solid, matches desktop .important-badge. */
+      .badge-star {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #dc2626;
+        color: #fff;
+      }
+      /* ⭐·已处理 — muted red outline, matches desktop .important-badge.handled. */
+      .badge-star-handled {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: transparent;
+        color: #dc2626;
+        border: 1px solid rgba(220, 38, 38, 0.45);
+        opacity: 0.75;
+      }
+      .badge-pin {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--primary-soft);
+        color: var(--primary);
+      }
+      .badge-replied {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #dcfce7;
+        color: #166534;
+      }
+      .badge-forwarded {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #f3e8ff;
+        color: #6b21a8;
+      }
+      .badge-attach {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--surface-muted);
+        color: var(--text-muted);
+        border: 1px solid var(--border);
+      }
+
+      /* ========== Attachments in reading view ========== */
+      .attach-section {
+        padding: 10px 16px 12px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+      }
+      .attach-section .label {
+        font-size: 12px;
+        color: var(--text-subtle);
+        margin-bottom: 6px;
+      }
+      .attach-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        margin-bottom: 6px;
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .attach-row:active { background: var(--primary-soft); }
+      .attach-row:last-child { margin-bottom: 0; }
+      .attach-row .icon {
+        font-size: 20px;
+        flex-shrink: 0;
+      }
+      .attach-row .info {
+        flex: 1;
+        min-width: 0;
+      }
+      .attach-row .name {
+        font-size: 14px;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .attach-row .size {
+        font-size: 11px;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+      .attach-row .chev {
+        color: var(--text-subtle);
+        font-size: 14px;
+        flex-shrink: 0;
+      }
+
+      /* ========== Reading view ========== */
+      .read-header {
+        padding: 14px 16px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+      }
+      .read-header .subject {
+        font-size: 17px;
+        font-weight: 600;
+        margin: 0 0 10px;
+        word-break: break-word;
+      }
+      .read-header .meta-row {
+        display: flex;
+        font-size: 13px;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+      }
+      .read-header .meta-row .label {
+        flex-shrink: 0;
+        color: var(--text-subtle);
+        width: 42px;
+      }
+      .read-header .meta-row .val {
+        flex: 1;
+        min-width: 0;
+        color: var(--text);
+        word-break: break-all;
+      }
+      .read-body {
+        background: var(--surface);
+      }
+      .read-body iframe {
+        width: 100%;
+        border: 0;
+        display: block;
+        background: #fff;
+      }
+      .read-body pre {
+        white-space: pre-wrap;
+        word-wrap: break-word;
+        padding: 14px 16px;
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "PingFang SC", sans-serif;
+        font-size: 15px;
+        color: var(--text);
+        line-height: 1.55;
+      }
+
+      /* ========== Bottom toolbar (reading view) ========== */
+      .bottombar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 0 4px;
+        padding-bottom: env(safe-area-inset-bottom);
+        height: calc(var(--bottombar-h) + env(safe-area-inset-bottom));
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-around;
+        z-index: 20;
+      }
+      .bottombar .act {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        padding: 6px 10px;
+        font-size: 11px;
+        color: var(--text-muted);
+        border-radius: 10px;
+        min-width: 56px;
+      }
+      .bottombar .act:active { background: var(--surface-muted); }
+      .bottombar .act.active { color: var(--primary); }
+      .bottombar .act.danger { color: var(--danger); }
+      .bottombar .act.disabled {
+        color: var(--text-subtle);
+        pointer-events: none;
+      }
+      .bottombar .act .glyph {
+        font-size: 20px;
+        line-height: 1;
+      }
+
+      /* ========== Drawer (folders + accounts) ========== */
+      .scrim {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.45);
+        z-index: 80;  /* above .reply-view (70) so sheets opened from the composer get a backdrop */
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease;
+      }
+      .scrim.open { opacity: 1; pointer-events: auto; }
+      .drawer {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 82vw;
+        max-width: 340px;
+        background: var(--surface);
+        z-index: 85;
+        transform: translateX(-100%);
+        transition: transform 0.22s ease;
+        box-shadow: 2px 0 14px rgba(0, 0, 0, 0.22);
+        display: flex;
+        flex-direction: column;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      .drawer.open { transform: translateX(0); }
+      .drawer-head {
+        padding: 14px 16px 10px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .drawer-head .user {
+        font-size: 13px;
+        color: var(--text-muted);
+        margin-bottom: 8px;
+      }
+      .drawer-head .user .uname {
+        color: var(--text);
+        font-weight: 500;
+      }
+      .acct-select {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 14px;
+        font-family: inherit;
+        appearance: none;
+        -webkit-appearance: none;
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='%236b7280' fill='none' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+        background-repeat: no-repeat;
+        background-position: right 10px center;
+        padding-right: 28px;
+      }
+      .drawer-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 6px 0;
+      }
+      .folder-row {
+        padding: 12px 18px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 15px;
+      }
+      .folder-row:active { background: var(--surface-muted); }
+      .folder-row.active {
+        background: var(--primary-soft);
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .folder-row .glyph {
+        font-size: 18px;
+        width: 24px;
+        text-align: center;
+        flex-shrink: 0;
+      }
+      .folder-row .counts {
+        margin-left: auto;
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+        flex-shrink: 0;
+      }
+      .folder-row .count {
+        font-size: 12px;
+        color: var(--text-subtle);
+        font-weight: 400;
+        padding: 1px 6px;
+        border-radius: 10px;
+        background: transparent;
+        min-width: 16px;
+        text-align: center;
+      }
+      .folder-row.active .count { color: var(--primary); }
+      /* 重要 · 待处理 — red solid pill, mirrors desktop. Always stands out
+         regardless of the folder-row active state. */
+      .folder-row .count-important {
+        background: #dc2626;
+        color: #fff;
+        font-weight: 600;
+      }
+      /* 重要 · 已处理 — red outline pill. */
+      .folder-row .count-important-handled {
+        background: transparent;
+        color: #dc2626;
+        border: 1px solid #dc2626;
+      }
+      .drawer-foot {
+        padding: 10px 16px 14px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .drawer-action {
+        padding: 10px 12px;
+        border-radius: 8px;
+        text-align: left;
+        font-size: 14px;
+        color: var(--text);
+      }
+      .drawer-action:active { background: var(--surface-muted); }
+      .drawer-action.primary { background: var(--primary); color: #fff; }
+      .drawer-action.primary:active { background: var(--primary-hover); }
+      .drawer-action.secondary { color: var(--text-muted); }
+      .drawer-action.danger { color: var(--danger); }
+
+      /* ========== Bottom sheet (importance reason, etc.) ========== */
+      .sheet {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: var(--surface);
+        z-index: 90;  /* must sit above .reply-view (70) — 📜 历史 opens from the composer */
+        transform: translateY(100%);
+        transition: transform 0.22s ease;
+        box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.22);
+        border-radius: 16px 16px 0 0;
+        padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+        max-height: 85dvh;
+        overflow-y: auto;
+      }
+      .sheet.open { transform: translateY(0); }
+      /* iOS Safari: after switching to another tab (e.g. a PDF opened via
+         「打开」) and back, a sheet that stays in the DOM can be drawn from a
+         stale compositing layer — it slides up, then snaps back off-screen
+         while the DOM still says .open. Taking the closed sheet out of
+         layout (display:none) forces a fresh layer on every open. */
+      .sheet.sheet-off { display: none; }
+      .rp-pick-btn {
+        margin-left: 8px; border: 0; background: transparent;
+        color: var(--primary); font-size: 12px; padding: 2px 6px; cursor: pointer;
+      }
+      .fwd-att-row {
+        display: flex; align-items: center; gap: 8px;
+        font-size: 14px; color: var(--text);
+      }
+      .fwd-att-row input { width: 18px; height: 18px; flex: none; }
+      #cs_search {
+        width: 100%; box-sizing: border-box; font-size: 15px;
+        padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px;
+        background: var(--surface); color: var(--text); margin-bottom: 8px;
+      }
+      #cs_list { max-height: 52dvh; overflow-y: auto; }
+      .cs-row {
+        display: flex; align-items: center; gap: 10px;
+        padding: 10px 4px; border-bottom: 1px solid var(--border);
+      }
+      .cs-row input { width: 18px; height: 18px; flex: none; }
+      .cs-row .cs-name { font-size: 15px; color: var(--text); }
+      .cs-row .cs-mail { font-size: 12px; color: var(--text-muted); word-break: break-all; }
+      .cs-row.in-field .cs-name::after {
+        content: "  已在收件栏"; font-size: 11px; color: var(--text-muted);
+      }
+      .sheet h3 {
+        margin: 0 0 10px;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .sheet .hint {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin: 0 0 10px;
+        line-height: 1.5;
+      }
+      .sheet .email-summary {
+        background: var(--surface-muted);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-bottom: 10px;
+        max-height: 80px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+      }
+      .sheet textarea {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 110px;
+        max-height: 40dvh;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 15px;
+        font-family: inherit;
+        line-height: 1.5;
+        resize: vertical;
+      }
+      .sheet textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+      .sheet-actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .sheet-actions button {
+        flex: 1;
+        padding: 12px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 15px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .sheet-actions button:active { background: var(--surface-muted); }
+      .sheet-actions button.primary {
+        background: var(--primary);
+        color: #fff;
+        border-color: var(--primary);
+      }
+      .sheet-actions button.primary:active { background: var(--primary-hover); }
+      .sheet-actions button:disabled { opacity: .5; }
+
+      /* ========== Reply view (full-screen overlay) ========== */
+      .reply-view {
+        position: fixed;
+        inset: 0;
+        background: var(--bg);
+        z-index: 70;
+        display: none;
+        flex-direction: column;
+        padding-top: env(safe-area-inset-top);
+      }
+      .reply-view.open { display: flex; }
+      .reply-topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        min-height: 48px;
+      }
+      .reply-topbar .title {
+        flex: 1;
+        min-width: 0;
+        font-size: 15px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .reply-send-btn {
+        padding: 6px 14px;
+        border-radius: 8px;
+        border: 0;
+        background: var(--primary);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .reply-send-btn:disabled { opacity: .5; }
+      .reply-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
+      }
+      .reply-field {
+        margin-bottom: 12px;
+      }
+      .reply-label {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+      }
+      .reply-view input[type="text"],
+      .reply-view textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 15px;
+        font-family: inherit;
+        line-height: 1.5;
+      }
+      .reply-view input[type="text"]:focus,
+      .reply-view textarea:focus {
+        outline: 2px solid var(--primary);
+        outline-offset: -1px;
+      }
+      .reply-view textarea.intent { min-height: 72px; max-height: 30dvh; resize: vertical; }
+      .reply-view textarea.body { min-height: 220px; max-height: 60dvh; resize: vertical; }
+      .reply-summary-panel {
+        background: var(--primary-soft);
+        border-radius: 10px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--text);
+      }
+      .reply-summary-panel .rsp-title {
+        font-size: 12px;
+        color: var(--primary-hover);
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .ai-assist-row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      .ai-assist-row select {
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 14px;
+        font-family: inherit;
+      }
+      .ai-assist-row button {
+        flex: 1;
+        padding: 10px;
+        border-radius: 8px;
+        border: 1px solid var(--primary);
+        background: var(--primary-soft);
+        color: var(--primary-hover);
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ai-assist-row button:disabled { opacity: .5; }
+
+      /* ========== Status toast ========== */
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(80px + env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        max-width: 85vw;
+        padding: 10px 16px;
+        border-radius: 10px;
+        background: rgba(31, 35, 40, 0.92);
+        color: #fff;
+        font-size: 13px;
+        z-index: 100;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+      }
+      .toast.show { opacity: 1; }
+      .toast.error { background: rgba(185, 28, 28, 0.95); }
+      .toast.success { background: rgba(22, 163, 74, 0.95); }
+
+      /* ========== Loading spinner ========== */
+      .spinner {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border: 2px solid var(--border);
+        border-top-color: var(--primary);
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+  </head>
+  <body>
+    <!-- Top bar: hamburger · title · search · refresh. The two header
+         elements are toggled: normal mode (default) OR search mode (while
+         filtering the list). Only one is shown at a time. -->
+    <header class="topbar" id="topbar_normal">
+      <button class="icon-btn" id="btn_menu" aria-label="菜单">☰</button>
+      <div class="title">
+        <div id="title_main">XEmail</div>
+        <div class="title-sub" id="title_sub"></div>
+      </div>
+      <button class="icon-btn" id="btn_back" style="display:none" aria-label="返回">←</button>
+      <button class="icon-btn" id="btn_search" aria-label="搜索">🔍</button>
+      <button class="icon-btn" id="btn_refresh" aria-label="刷新">↻</button>
+    </header>
+    <header class="topbar" id="topbar_search" style="display:none">
+      <button class="icon-btn" id="btn_search_exit" aria-label="退出搜索">←</button>
+      <input type="search" id="search_input"
+        placeholder="搜索(主题 / 收发件人 / 正文)"
+        aria-label="搜索关键词"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+        style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:15px;font-family:inherit" />
+      <button class="icon-btn" id="btn_search_clear" aria-label="清空" style="display:none">✕</button>
+    </header>
+
+    <!-- Main scroll region: list view OR reading view (one at a time) -->
+    <main class="main" id="main_scroll">
+      <!-- Pull-to-refresh pill (collapsed to 0 height until active) -->
+      <div class="ptr-indicator" id="ptr_indicator">
+        <span id="ptr_text">下拉刷新</span>
+      </div>
+      <!-- Actual content injected by renderList() / renderDetail() -->
+      <div id="view_root"></div>
+    </main>
+
+    <!-- Bottom toolbar: only visible on the reading view. -->
+    <nav class="bottombar" id="bottombar" style="display:none">
+      <button class="act" id="act_reply">
+        <span class="glyph">↩</span><span>回复</span>
+      </button>
+      <button class="act" id="act_forward">
+        <span class="glyph">↪</span><span>转发</span>
+      </button>
+      <button class="act" id="act_toggle_important">
+        <span class="glyph">☆</span><span>重要</span>
+      </button>
+      <button class="act" id="act_toggle_read">
+        <span class="glyph">●</span><span>标记</span>
+      </button>
+      <button class="act" id="act_toggle_handled" style="display:none">
+        <span class="glyph">✓</span><span>已处理</span>
+      </button>
+      <button class="act danger" id="act_delete">
+        <span class="glyph">🗑</span><span>删除</span>
+      </button>
+    </nav>
+
+    <!-- Slide-in drawer: folders, account switcher, fetch, settings link -->
+    <div class="scrim" id="scrim"></div>
+    <aside class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="user">
+          当前用户:<span class="uname" id="drw_user">—</span>
+        </div>
+        <select class="acct-select" id="acct_select" title="切换邮箱账号"></select>
+      </div>
+      <div class="drawer-body" id="drw_folders">
+        <div class="list-loading">加载文件夹…</div>
+      </div>
+      <div class="drawer-foot">
+        <button class="drawer-action primary" id="drw_receive">
+          📥 收取邮件
+        </button>
+        <button class="drawer-action" id="drw_compose">
+          ✍️ 写新邮件
+        </button>
+        <button class="drawer-action" id="drw_sent">📤 已发送</button>
+        <button class="drawer-action" id="drw_drafts">
+          📝 草稿 <span id="drw_drafts_count" style="color:var(--text-muted);font-weight:400"></span>
+        </button>
+        <a class="drawer-action" href="/settings">⚙ 设置(桌面视图)</a>
+        <a class="drawer-action secondary" href="/?desktop=1">
+          切换到桌面版
+        </a>
+        <button class="drawer-action danger" id="drw_logout">退出登录</button>
+        <div style="margin-top:12px;font-size:11px;color:var(--muted);text-align:center;opacity:.6">
+          build 20261207-f (附件面板防闪退3)
+        </div>
+      </div>
+    </aside>
+
+    <!-- Reply view: full-screen overlay opened via #/reply/:id hash route.
+         Hosts its own topbar (back / title / send) and body (recipients,
+         subject, AI assist, body) — covers the normal UI while open. -->
+    <section class="reply-view" id="view_reply" aria-hidden="true">
+      <div class="reply-topbar">
+        <button class="icon-btn" id="rp_back" aria-label="取消">←</button>
+        <div class="title">
+          <div id="rp_title">回复</div>
+          <div id="rp_save_status" style="font-size:11px;color:var(--text-muted);font-weight:400;margin-top:1px"></div>
+        </div>
+        <button class="reply-send-btn" id="rp_send">↑ 发送</button>
+      </div>
+      <div class="reply-body">
+        <div class="reply-field">
+          <div class="reply-label">
+            收件人
+            <button type="button" class="rp-pick-btn" id="rp_pick_to">📇 通讯录</button>
+          </div>
+          <input type="text" id="rp_to" placeholder="to@example.com（多个用逗号分隔）" />
+        </div>
+        <div class="reply-field">
+          <div class="reply-label">
+            抄送
+            <button type="button" id="rp_reply_all_btn"
+              style="display:none;margin-left:8px;border:0;background:transparent;color:var(--primary);font-size:12px;padding:2px 6px;cursor:pointer">
+              ↩↩ 填入回复全部
+            </button>
+            <button type="button" class="rp-pick-btn" id="rp_pick_cc">📇 通讯录</button>
+          </div>
+          <input type="text" id="rp_cc" placeholder="(可选) cc1@example.com, cc2@example.com" />
+        </div>
+        <div class="reply-field">
+          <div class="reply-label">主题</div>
+          <input type="text" id="rp_subject" placeholder="Re: ..." />
+        </div>
+        <label class="reply-field fwd-att-row" id="rp_fwd_att_row" style="display:none">
+          <input type="checkbox" id="rp_fwd_att" checked />
+          <span id="rp_fwd_att_text">附带原邮件的附件</span>
+        </label>
+
+        <!-- English-only auto pre-flight summary (loaded from /reply-summary) -->
+        <div class="reply-summary-panel" id="rp_summary_panel" style="display:none">
+          <div class="rsp-title">📨 原邮件要点</div>
+          <div id="rp_summary_body">正在读取…</div>
+        </div>
+
+        <div class="reply-field">
+          <div class="reply-label">
+            <span id="rp_intent_label">回复意图(告诉 AI 你想表达什么,一两句话即可)</span>
+            <button type="button" id="rp_history_btn"
+              style="margin-left:8px;border:0;background:transparent;color:var(--primary);font-size:12px;padding:2px 6px;cursor:pointer">
+              📜 历史
+            </button>
+          </div>
+          <textarea
+            id="rp_intent"
+            class="intent"
+            placeholder="例:告诉对方我同意这个安排,时间方便;或 Decline politely, cite schedule conflict"
+          ></textarea>
+          <div class="ai-assist-row">
+            <select id="rp_lang" aria-label="回复语言">
+              <option value="zh">中文回复</option>
+              <option value="en">English reply</option>
+            </select>
+            <button id="rp_generate" type="button">✨ AI 生成回复</button>
+          </div>
+        </div>
+
+        <div class="reply-field">
+          <div class="reply-label" id="rp_body_label">正文(生成后可编辑;「-------- 原邮件 --------」以下不要动)</div>
+          <textarea id="rp_body" class="body" placeholder="点上面「AI 生成回复」自动生成,或直接写在这里。"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI 建议经验 sheet: opens after ⭐ is flipped. The backend LLM
+         distills a candidate experience from (email + mark/unmark), we
+         show it editable, and the user chooses add / reuse / skip. Mirrors
+         desktop's experience_suggest_modal. The scrim is shared with the
+         drawer (same .scrim element). -->
+    <aside class="sheet" id="imp_sheet" aria-hidden="true">
+      <h3>AI 建议经验</h3>
+      <div class="email-summary" id="imp_sheet_summary"></div>
+
+      <div id="imp_sheet_loading" class="hint" style="padding:16px 0;text-align:center">
+        <span class="spinner"></span> 正在分析并生成候选经验…
+      </div>
+
+      <div id="imp_sheet_content" style="display:none">
+        <div id="imp_sheet_dup_hint"
+             style="display:none;font-size:12px;background:var(--surface-muted);border-radius:8px;padding:8px 10px;margin-bottom:8px;color:var(--text)"></div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">
+          候选经验(可编辑)
+        </div>
+        <textarea
+          id="imp_sheet_text"
+          placeholder="大模型会在这里生成一条候选经验…"
+          rows="4"
+        ></textarea>
+        <div id="imp_sheet_reason"
+             style="font-size:12px;color:var(--text-muted);margin-top:8px;line-height:1.5"></div>
+      </div>
+
+      <div id="imp_sheet_error"
+           style="display:none;font-size:12px;color:var(--danger);margin-top:8px;line-height:1.5"></div>
+
+      <div class="sheet-actions">
+        <button id="imp_sheet_skip">跳过</button>
+        <button id="imp_sheet_reuse" style="display:none">复用现有</button>
+        <button id="imp_sheet_add" class="primary">＋ 新增经验</button>
+      </div>
+    </aside>
+
+    <!-- Intent history sheet: slide up, lists past auto-reply intents saved
+         in localStorage. Shares the same storage key as desktop so history
+         crosses between the two UIs. -->
+    <aside class="sheet" id="intent_sheet" aria-hidden="true">
+      <h3>📜 历史意图</h3>
+      <p class="hint">点一条自动填入意图框。最多保留最近 10 条。</p>
+      <div id="intent_sheet_list" style="max-height:60dvh;overflow-y:auto"></div>
+      <div class="sheet-actions">
+        <button id="intent_sheet_close">关闭</button>
+      </div>
+    </aside>
+
+    <!-- Contacts picker: fills 收件人 / 抄送 from the address book. -->
+    <aside class="sheet" id="contacts_sheet" aria-hidden="true">
+      <h3 id="cs_title">📇 选择收件人</h3>
+      <input type="search" id="cs_search" placeholder="搜索姓名或邮箱" autocomplete="off" />
+      <div id="cs_list"></div>
+      <div class="sheet-actions">
+        <button id="cs_cancel">取消</button>
+        <button id="cs_done" class="primary">完成</button>
+      </div>
+    </aside>
+
+    <!-- Attachment action sheet: opens when the user taps an attachment chip
+         in the reading view. Offers "打开/预览" (opens the attachment URL in
+         a new tab — browser decides inline-vs-download based on Content-Type)
+         and "分享到其他应用" (Web Share API — iOS/Android show the native
+         share sheet so the user picks the target app: 微信转发、保存到文件、
+         用 WPS 打开、邮件发出去等). Also offers plain 下载 as a last
+         resort for environments where neither works. -->
+    <aside class="sheet sheet-off" id="att_sheet" aria-hidden="true">
+      <h3 id="att_sheet_title">附件</h3>
+      <div class="hint" id="att_sheet_meta"></div>
+      <div id="att_sheet_hint" class="hint" style="display:none"></div>
+      <div class="sheet-actions" style="flex-direction:column;gap:8px">
+        <button id="att_sheet_open" class="primary">📖 打开 / 预览</button>
+        <button id="att_sheet_share">📤 用其他应用打开 / 转发</button>
+        <button id="att_sheet_download">⬇ 下载到本机</button>
+        <button id="att_sheet_cancel">取消</button>
+      </div>
+    </aside>
+
+    <!-- One-shot toast for status messages -->
+    <div class="toast" id="toast"></div>
+
+    <script>
+      "use strict";
+
+      // ===== Tiny utility helpers =====
+      const $ = (id) => document.getElementById(id);
+      const DEFAULT_FOLDER = "全部";
+      const SPECIAL_IMPORTANT = "__important__";  // our client-side virtual folder key
+      const SPECIAL_HANDLED = "__handled__";      // "曾经重要" filter
+
+      // Format a received_at ISO string as "HH:MM" (today) / "MM-DD" (older) /
+      // "YYYY-MM" (last year). Compact to fit the two-line row.
+      function fmtTime(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return "";
+        const now = new Date();
+        const sameDay =
+          d.getFullYear() === now.getFullYear() &&
+          d.getMonth() === now.getMonth() &&
+          d.getDate() === now.getDate();
+        if (sameDay) {
+          return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+        }
+        const sameYear = d.getFullYear() === now.getFullYear();
+        if (sameYear) {
+          return `${d.getMonth() + 1}月${d.getDate()}日`;
+        }
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      }
+
+      // Decode "Name <addr@host>" into just the name (or the address when
+      // no name was provided). Matches what the desktop UI does — keeps the
+      // row from showing the full angle-bracketed form.
+      function displayFrom(record) {
+        const raw = record.from_raw || record.from_email || "";
+        const m = raw.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/);
+        return (m && m[1].trim()) || raw;
+      }
+
+      // Pull a plain-text snippet from the body (first 180 chars, newlines
+      // collapsed). Used in the list rows.
+      function snippet(record) {
+        const txt = (record.body || "").replace(/\s+/g, " ").trim();
+        return txt.length > 180 ? txt.slice(0, 180) + "…" : txt;
+      }
+
+      // Toast with timed auto-hide. kind ∈ {"info", "success", "error"}.
+      let _toastTimer = null;
+      function toast(msg, kind = "info", ms = 2200) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.remove("error", "success");
+        if (kind === "error") el.classList.add("error");
+        if (kind === "success") el.classList.add("success");
+        el.classList.add("show");
+        clearTimeout(_toastTimer);
+        _toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+      }
+
+      // Wrapped fetch that redirects to /login on 401 (session expired).
+      async function api(url, opts = {}) {
+        const res = await fetch(url, {
+          credentials: "same-origin",
+          ...opts,
+        });
+        if (res.status === 401) {
+          window.location.replace("/login?from=/m");
+          throw new Error("unauthenticated");
+        }
+        return res;
+      }
+
+      async function apiJson(url, opts = {}) {
+        const res = await api(url, opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg =
+            (data && (typeof data.detail === "string" ? data.detail : null)) ||
+            `HTTP ${res.status}`;
+          throw new Error(msg);
+        }
+        return data;
+      }
+
+      // ===== Client-side state =====
+      const State = {
+        user: null,
+        accounts: [],
+        activeAccountId: null,
+        folders: [],  // string[] — folder names from /api/folders
+        // Default landing view is ⭐ 重要 — the mobile user's most common
+        // first intent after opening the app is "did anything important come
+        // in". 全部 is one tap away from the drawer.
+        currentFolder: SPECIAL_IMPORTANT,
+        // allEmails holds every non-deleted inbound record for the active
+        // account — the single source of truth the folder-filter + count-
+        // badges derive from, mirroring desktop's `allEmails` global. `emails`
+        // is just allEmails filtered by currentFolder for the current render.
+        allEmails: [],  // EmailRecord[] — full set
+        emails: [],     // EmailRecord[] — filtered subset for the list
+        currentEmail: null,  // EmailRecord | null
+        // {mode: "reply"|"new", originalId, item, draftId, initial} while the
+        // composer overlay is open. `replying` is a legacy alias for `compose`
+        // kept for the earlier code path that only knew about reply — both
+        // point at the same object.
+        compose: null,
+        replying: null,
+        drafts: [],  // cached /api/drafts response, refreshed on drawer open
+        sent: null,  // cached /api/sent (non-deleted), null = not loaded
+        search: "",  // active list filter keyword (lowercased, trimmed)
+      };
+
+      // Debounce handle for the composer's auto-save loop.
+      let _draftSaveTimer = null;
+
+      // ===== Drawer open/close =====
+      function openDrawer() {
+        $("drawer").classList.add("open");
+        $("scrim").classList.add("open");
+        $("drawer").setAttribute("aria-hidden", "false");
+        // Refresh the drafts badge each time the drawer opens — cheap
+        // request, keeps the number from going stale while the user is
+        // flipping between composer sessions.
+        loadDraftsCount();
+      }
+      function closeDrawer() {
+        $("drawer").classList.remove("open");
+        $("scrim").classList.remove("open");
+        $("drawer").setAttribute("aria-hidden", "true");
+      }
+
+      // ===== Data loaders =====
+      async function loadAuth() {
+        State.user = await apiJson("/api/auth/me");
+        $("drw_user").textContent = State.user.username +
+          (State.user.role === "admin" ? "（管理员）" : "");
+      }
+
+      async function loadAccounts() {
+        // /api/accounts returns {active_account_id, accounts: [...]}, not a bare list.
+        const data = await apiJson("/api/accounts");
+        State.accounts = Array.isArray(data?.accounts) ? data.accounts : [];
+        const sel = $("acct_select");
+        sel.innerHTML = "";
+        if (State.accounts.length === 0) {
+          const opt = document.createElement("option");
+          opt.textContent = "尚未配置邮箱(请在设置页添加)";
+          sel.appendChild(opt);
+          sel.disabled = true;
+          return;
+        }
+        sel.disabled = false;
+        for (const a of State.accounts) {
+          const opt = document.createElement("option");
+          opt.value = a.id;
+          opt.textContent = a.label || a.settings?.sender_email || a.id;
+          sel.appendChild(opt);
+        }
+        State.activeAccountId =
+          data?.active_account_id || State.accounts[0].id;
+        sel.value = State.activeAccountId;
+      }
+
+      async function loadFolders() {
+        try {
+          State.folders = await apiJson("/api/folders");
+        } catch (err) {
+          State.folders = [];
+          toast("加载文件夹失败:" + err.message, "error");
+        }
+        renderDrawerFolders();
+      }
+
+      // Full-fetch every non-deleted record for the active account once,
+      // then filter client-side per currentFolder. This is what desktop
+      // does, and it lets the drawer show per-folder counts without a
+      // second round-trip (counts come from State.allEmails).
+      let _lastEmailsLoad = 0;
+      async function loadEmails({ quiet = false } = {}) {
+        if (!quiet) {
+          $("view_root").innerHTML = `<div class="list-loading"><span class="spinner"></span> 加载中…</div>`;
+        }
+        try {
+          const items = await apiJson("/api/emails");
+          _lastEmailsLoad = Date.now();
+          State.allEmails = Array.isArray(items)
+            ? items.filter((x) => !x.deleted)
+            : [];
+          applyFolderFilter();
+          renderDrawerFolders();  // counts just changed
+          // A quiet background refresh must not yank the user out of a
+          // mail detail / sent / drafts view — only re-render the list
+          // when the list is what's on screen.
+          const h = location.hash || "#/";
+          if (!quiet || h === "#/" || h === "") renderList();
+        } catch (err) {
+          if (!quiet) $("view_root").innerHTML = `<div class="list-empty">加载失败:${err.message}</div>`;
+        }
+      }
+
+      // Derive State.emails from State.allEmails + State.currentFolder.
+      // Safe to call without re-fetching; used on folder switch.
+      function applyFolderFilter() {
+        const all = State.allEmails || [];
+        let items;
+        if (State.currentFolder === SPECIAL_IMPORTANT) {
+          items = all.filter((x) => x.important && !x.handled);
+        } else if (State.currentFolder === SPECIAL_HANDLED) {
+          items = all.filter((x) => x.important && x.handled);
+        } else if (State.currentFolder && State.currentFolder !== DEFAULT_FOLDER) {
+          items = all.filter((x) => (x.category || "") === State.currentFolder);
+        } else {
+          items = all.slice();
+        }
+        State.emails = items;
+      }
+
+      // Per-folder rollups for the drawer badges. Mirrors desktop's
+      // computeCounts() shape — total/important/importantHandled keyed by
+      // folder name (or virtual key). Path parts aggregate up the tree
+      // (parent includes descendants), so a "工作/紧急" email adds to both.
+      function computeFolderCounts() {
+        const total = { [DEFAULT_FOLDER]: 0, [SPECIAL_IMPORTANT]: 0, [SPECIAL_HANDLED]: 0 };
+        const important = { [DEFAULT_FOLDER]: 0 };
+        const importantHandled = { [DEFAULT_FOLDER]: 0 };
+        for (const item of (State.allEmails || [])) {
+          total[DEFAULT_FOLDER]++;
+          const pending  = item.important && !item.handled;
+          const formerly = item.important &&  item.handled;
+          if (pending)  { total[SPECIAL_IMPORTANT]++;  important[DEFAULT_FOLDER]++; }
+          if (formerly) { total[SPECIAL_HANDLED]++;    importantHandled[DEFAULT_FOLDER]++; }
+          const cat = item.category || "";
+          if (!cat) continue;
+          const parts = cat.split("/");
+          let acc = "";
+          for (const seg of parts) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            total[acc] = (total[acc] || 0) + 1;
+            if (pending)  important[acc] = (important[acc] || 0) + 1;
+            if (formerly) importantHandled[acc] = (importantHandled[acc] || 0) + 1;
+          }
+        }
+        return { total, important, importantHandled };
+      }
+
+      // ===== Rendering =====
+      function folderLabel(key) {
+        if (key === SPECIAL_IMPORTANT) return "⭐ 重要";
+        if (key === SPECIAL_HANDLED) return "✓ 曾经重要";
+        if (key === DEFAULT_FOLDER) return "✦ 全部";
+        return key;
+      }
+
+      // Build the counts markup for a given folder key.
+      //   - 重要 row: red solid pill with ⭐·待处理 count (falls back to total)
+      //   - 曾经重要 row: red outline pill with ⭐·已处理 count
+      //   - 全部 row: plain total
+      //   - Real category: optional red pill for ⭐·待处理 + plain total
+      function folderCountsHtml(key, counts) {
+        const { total, important, importantHandled } = counts;
+        const parts = [];
+        const tot = total[key] || 0;
+        const imP = important[key] || 0;
+        const imH = importantHandled[key] || 0;
+        if (key === SPECIAL_IMPORTANT) {
+          if (imP > 0) parts.push(`<span class="count count-important" title="重要·待处理">${imP}</span>`);
+          else if (tot > 0) parts.push(`<span class="count">${tot}</span>`);
+        } else if (key === SPECIAL_HANDLED) {
+          if (imH > 0) parts.push(`<span class="count count-important-handled" title="重要·已处理">${imH}</span>`);
+          else if (tot > 0) parts.push(`<span class="count">${tot}</span>`);
+        } else {
+          // 全部 + real folders: important-pending pill first, then total.
+          if (imP > 0) parts.push(`<span class="count count-important" title="重要·待处理">${imP}</span>`);
+          if (tot > 0) parts.push(`<span class="count">${tot}</span>`);
+        }
+        return parts.length ? `<span class="counts">${parts.join("")}</span>` : "";
+      }
+
+      function renderDrawerFolders() {
+        const root = $("drw_folders");
+        root.innerHTML = "";
+        const counts = computeFolderCounts();
+        // Virtual folders first (重要 / 曾经重要 / 全部), then real categories.
+        // Order mirrors desktop: 收件 → 重要 → 曾经重要 → 全部 → 用户分类.
+        // "全部" is purely virtual — /api/folders never returns it; it means
+        // "no category filter" (the loadEmails default branch).
+        const special = [
+          { key: SPECIAL_IMPORTANT, label: "重要", glyph: "⭐" },
+          { key: SPECIAL_HANDLED, label: "曾经重要", glyph: "✓" },
+          { key: DEFAULT_FOLDER, label: "全部", glyph: "✦" },
+        ];
+        for (const s of special) {
+          const row = document.createElement("div");
+          row.className =
+            "folder-row" + (State.currentFolder === s.key ? " active" : "");
+          row.innerHTML = `<span class="glyph">${s.glyph}</span><span class="name"></span>${folderCountsHtml(s.key, counts)}`;
+          row.querySelector(".name").textContent = s.label;
+          row.onclick = () => selectFolder(s.key);
+          root.appendChild(row);
+        }
+        // Real categories from /api/folders. Skip "全部" defensively — if
+        // a future backend adds it to the list, don't double-render it.
+        for (const f of State.folders) {
+          if (f === DEFAULT_FOLDER) continue;
+          const row = document.createElement("div");
+          row.className =
+            "folder-row" + (State.currentFolder === f ? " active" : "");
+          const glyph = f === "垃圾邮件" ? "🗑" : (f === "未分类" ? "?" : "📁");
+          row.innerHTML = `<span class="glyph">${glyph}</span><span class="name"></span>${folderCountsHtml(f, counts)}`;
+          row.querySelector(".name").textContent = f;
+          row.onclick = () => selectFolder(f);
+          root.appendChild(row);
+        }
+      }
+
+      function isForwarded(e) {
+        return !!e.forwarded || (Array.isArray(e.auto_forwarded_folders) && e.auto_forwarded_folders.length > 0);
+      }
+
+      // ↩ 已回复 / ➡ 已转发 chips; returns how many were added.
+      function appendProcessedBadges(container, e) {
+        let n = 0;
+        if (e.replied) {
+          const b = document.createElement("span");
+          b.className = "badge-replied";
+          b.textContent = "↩ 已回复";
+          container.appendChild(b);
+          n++;
+        }
+        if (isForwarded(e)) {
+          const b = document.createElement("span");
+          b.className = "badge-forwarded";
+          b.textContent = "➡ 已转发";
+          container.appendChild(b);
+          n++;
+        }
+        return n;
+      }
+
+      function renderList() {
+        refreshTopbarForList();
+        $("title_main").textContent = folderLabel(State.currentFolder);
+        const activeLabel = (State.accounts.find((a) => a.id === State.activeAccountId) || {}).label || "";
+        $("title_sub").textContent = activeLabel
+          ? activeLabel
+          : (State.accounts[0]?.settings?.sender_email || "");
+        $("bottombar").style.display = "none";
+        $("btn_back").style.display = "none";
+        $("btn_refresh").style.display = "";
+        $("main_scroll").classList.remove("with-bottombar");
+
+        const root = $("view_root");
+        const q = (State.search || "").trim().toLowerCase();
+        let items = State.emails;
+        if (q) items = items.filter((e) => matchesSearch(e, q));
+        if (items.length === 0) {
+          root.innerHTML = q
+            ? `<div class="list-empty">没有匹配「${escapeHtml(q)}」的邮件</div>`
+            : `<div class="list-empty">该文件夹暂无邮件</div>`;
+          return;
+        }
+        root.innerHTML = "";
+        for (const e of items) {
+          const row = document.createElement("div");
+          row.className = "mail-row" + (e.read ? "" : " unread");
+          row.innerHTML = `
+            <div class="dot-col"><div class="dot"></div></div>
+            <div class="body-col">
+              <div class="top-line">
+                <div class="from"></div>
+                <div class="time"></div>
+              </div>
+              <div class="subject"></div>
+              <div class="snippet"></div>
+              <div class="badges"></div>
+            </div>
+          `;
+          row.querySelector(".from").textContent = displayFrom(e) || "(未知发件人)";
+          row.querySelector(".time").textContent = fmtTime(e.received_at);
+          row.querySelector(".subject").textContent = e.subject || "(无主题)";
+          row.querySelector(".snippet").textContent = snippet(e);
+          const badges = row.querySelector(".badges");
+          if (e.important) {
+            // Two visual variants, same split as desktop:
+            //   ⭐·待处理 → solid red (badge-star)
+            //   ⭐·已处理 → outline red (badge-star-handled)
+            const b = document.createElement("span");
+            if (e.handled) {
+              b.className = "badge-star-handled";
+              b.textContent = "⭐ 曾经重要";
+              b.title = "重要 · 已处理";
+            } else {
+              b.className = "badge-star";
+              b.textContent = "⭐ 重要";
+              b.title = "重要 · 待处理";
+            }
+            badges.appendChild(b);
+          }
+          if (e.pinned) {
+            const b = document.createElement("span");
+            b.className = "badge-pin";
+            b.textContent = "📌 置顶";
+            badges.appendChild(b);
+          }
+          appendProcessedBadges(badges, e);
+          const attCount = Array.isArray(e.attachments) ? e.attachments.length : 0;
+          if (attCount > 0) {
+            const b = document.createElement("span");
+            b.className = "badge-attach";
+            b.textContent = `📎 ${attCount}`;
+            badges.appendChild(b);
+          }
+          row.onclick = () => openMail(e.id);
+          root.appendChild(row);
+        }
+      }
+
+      async function renderDetail(id) {
+        const email = State.emails.find((e) => e.id === id);
+        if (!email) {
+          toast("未找到该邮件", "error");
+          return;
+        }
+        State.currentEmail = email;
+        // Detail always uses the normal topbar (search bar hidden) so the
+        // ← / ↻ chrome has its usual spot.
+        $("topbar_search").style.display = "none";
+        $("topbar_normal").style.display = "";
+        $("title_main").textContent = email.subject || "(无主题)";
+        $("title_sub").textContent = displayFrom(email);
+        $("btn_back").style.display = "";
+        $("btn_refresh").style.display = "none";
+        $("bottombar").style.display = "";
+        $("main_scroll").classList.add("with-bottombar");
+        syncBottombar(email);
+
+        const root = $("view_root");
+        root.innerHTML = `
+          <div class="read-header">
+            <h2 class="subject"></h2>
+            <div class="meta-row"><span class="label">发件</span><span class="val" id="rd_from"></span></div>
+            <div class="meta-row"><span class="label">收件</span><span class="val" id="rd_to"></span></div>
+            <div class="meta-row"><span class="label">时间</span><span class="val" id="rd_time"></span></div>
+            <div class="meta-row" id="rd_state_row" style="display:none"><span class="label">状态</span><span class="val badges" id="rd_state" style="display:flex;gap:4px;flex-wrap:wrap"></span></div>
+          </div>
+          <div id="rd_attach_slot"></div>
+          <div class="read-body" id="rd_body"><div class="list-loading"><span class="spinner"></span> 加载正文…</div></div>
+        `;
+        root.querySelector(".subject").textContent = email.subject || "(无主题)";
+        root.querySelector("#rd_from").textContent = email.from_raw || email.from_email || "";
+        root.querySelector("#rd_to").textContent = email.to_raw || email.to_email || "";
+        root.querySelector("#rd_time").textContent = email.received_at || "";
+        if (appendProcessedBadges($("rd_state"), email)) $("rd_state_row").style.display = "";
+        renderAttachments(email);
+
+        // Auto-mark-as-read on open (if currently unread), matches desktop UX.
+        if (!email.read) {
+          try {
+            await apiJson(`/api/emails/${encodeURIComponent(email.id)}/update`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ read: true }),
+            });
+            email.read = true;
+            syncBottombar(email);
+          } catch (_) { /* best-effort */ }
+        }
+
+        // Lazy-load the body. For HTML we render into an iframe srcdoc so
+        // email styles can't bleed into our chrome; for plain text we
+        // show the pre block already rendered above the body slot.
+        try {
+          const body = await apiJson(`/api/emails/${encodeURIComponent(email.id)}/body`);
+          const bodyRoot = $("rd_body");
+          if (body.body_html) {
+            const frame = document.createElement("iframe");
+            frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+            frame.setAttribute("referrerpolicy", "no-referrer");
+            // Inject a mobile-friendly viewport into the srcdoc so wide
+            // marketing emails zoom rather than overflow.
+            const injected = `<!doctype html><html><head>
+              <meta charset="UTF-8"/>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+              <base target="_blank">
+              <style>html,body{margin:0;padding:12px;font-family:-apple-system,sans-serif;font-size:15px;line-height:1.5;color:#111;background:#fff;word-wrap:break-word}img,table{max-width:100%!important;height:auto!important}pre{white-space:pre-wrap;word-wrap:break-word}</style>
+              </head><body>${body.body_html}</body></html>`;
+            frame.srcdoc = injected;
+            bodyRoot.innerHTML = "";
+            bodyRoot.appendChild(frame);
+            // Auto-size the iframe to its content so the OUTER scroll
+            // scrolls the whole conversation, not an inner frame.
+            frame.onload = () => {
+              try {
+                const h = frame.contentDocument.documentElement.scrollHeight;
+                frame.style.height = (h + 20) + "px";
+              } catch (_) { frame.style.height = "70dvh"; }
+            };
+          } else {
+            bodyRoot.innerHTML = `<pre></pre>`;
+            bodyRoot.querySelector("pre").textContent = body.body || "(空邮件)";
+          }
+        } catch (err) {
+          $("rd_body").innerHTML = `<div class="list-empty">正文加载失败:${err.message}</div>`;
+        }
+      }
+
+      function syncBottombar(email) {
+        const starBtn = $("act_toggle_important");
+        starBtn.classList.toggle("active", !!email.important);
+        starBtn.querySelector(".glyph").textContent = email.important ? "★" : "☆";
+
+        const readBtn = $("act_toggle_read");
+        readBtn.classList.toggle("active", !email.read);
+        readBtn.querySelector(".glyph").textContent = email.read ? "○" : "●";
+        readBtn.querySelector("span:last-child").textContent =
+          email.read ? "标未读" : "标已读";
+
+        // 「已处理」only applies to important emails — mirrors desktop,
+        // where 已处理 toggles an important row into the 曾经重要 bucket.
+        const handledBtn = $("act_toggle_handled");
+        if (email.important) {
+          handledBtn.style.display = "";
+          handledBtn.classList.toggle("active", !!email.handled);
+          handledBtn.querySelector(".glyph").textContent = email.handled ? "↺" : "✓";
+          handledBtn.querySelector("span:last-child").textContent =
+            email.handled ? "恢复" : "已处理";
+        } else {
+          handledBtn.style.display = "none";
+        }
+      }
+
+      // ===== Attachments =====
+      // Human-readable byte size. Mirrors desktop's formatFileSize.
+      function fmtAttachSize(bytes) {
+        if (!bytes && bytes !== 0) return "";
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+      }
+
+      function attachIconFor(att) {
+        const name = String(att?.filename || "").toLowerCase();
+        const ct = String(att?.content_type || "").toLowerCase();
+        if (ct.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg|bmp|heic)$/i.test(name)) return "🖼";
+        if (ct === "application/pdf" || name.endsWith(".pdf")) return "📕";
+        if (ct.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(name)) return "🎵";
+        if (ct.startsWith("video/") || /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(name)) return "🎬";
+        if (/\.(zip|rar|7z|tar|gz)$/i.test(name)) return "🗜";
+        if (/\.(docx?|rtf)$/i.test(name)) return "📝";
+        if (/\.(xlsx?|csv|numbers)$/i.test(name)) return "📊";
+        if (/\.(pptx?|keynote|key)$/i.test(name)) return "📽";
+        if (ct.startsWith("text/") || /\.(txt|md|log|json|xml|ya?ml)$/i.test(name)) return "📄";
+        return "📎";
+      }
+
+      // Does the mobile browser likely preview this inline when opened in a
+      // new tab? Only used for the sheet's hint text — the actual action is
+      // the same regardless (the browser decides on Content-Type).
+      function mobilePreviewable(att) {
+        const ct = String(att?.content_type || "").toLowerCase();
+        const name = String(att?.filename || "").toLowerCase();
+        if (ct.startsWith("image/") || ct === "application/pdf" || ct.startsWith("text/")) return true;
+        return /\.(pdf|png|jpe?g|gif|webp|svg|txt|md|csv|json|xml)$/i.test(name);
+      }
+
+      function attachmentUrlM(recordId, filename, forceDownload = false) {
+        const base = `/api/attachments/${encodeURIComponent(recordId)}/${encodeURIComponent(filename)}`;
+        return forceDownload ? `${base}?download=1` : base;
+      }
+
+      function renderAttachments(email) {
+        const slot = $("rd_attach_slot");
+        if (!slot) return;
+        const list = Array.isArray(email.attachments) ? email.attachments : [];
+        if (list.length === 0) {
+          slot.innerHTML = "";
+          return;
+        }
+        slot.innerHTML = `
+          <section class="attach-section">
+            <div class="label">📎 附件 (${list.length})</div>
+            <div id="rd_attach_list"></div>
+          </section>
+        `;
+        const listRoot = $("rd_attach_list");
+        for (const a of list) {
+          const row = document.createElement("div");
+          row.className = "attach-row";
+          row.innerHTML = `
+            <div class="icon"></div>
+            <div class="info">
+              <div class="name"></div>
+              <div class="size"></div>
+            </div>
+            <div class="chev">›</div>
+          `;
+          row.querySelector(".icon").textContent = attachIconFor(a);
+          row.querySelector(".name").textContent = a.filename || "(未命名附件)";
+          row.querySelector(".size").textContent = fmtAttachSize(a.size);
+          row.onclick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openAttachmentSheet(email.id, a);
+          };
+          listRoot.appendChild(row);
+        }
+      }
+
+      // Attachment action sheet state. Set on open, cleared on close.
+      let ATT_PENDING = null;
+      // Mobile browsers (esp. iOS Safari after returning from a tab opened
+      // via window.open) can deliver a second, synthesized click for the
+      // same tap. It lands on the scrim / sheet buttons that just appeared
+      // and instantly closes the sheet ("闪现"). Ignore close requests and
+      // sheet-button taps that arrive right after opening.
+      let _attSheetOpenedAt = 0;
+      let _attSheetOffTimer = null;
+      const ATT_SHEET_GUARD_MS = 450;
+      function attSheetJustOpened() {
+        return Date.now() - _attSheetOpenedAt < ATT_SHEET_GUARD_MS;
+      }
+      // Stricter check: a click may only act on the sheet if the user
+      // actually put a finger down on that same element *after* the sheet
+      // opened. Synthesized / replayed clicks have no matching press.
+      let _lastPress = { el: null, t: 0 };
+      function _recordPress(ev) {
+        _lastPress = { el: ev.target, t: Date.now() };
+        AttDbg.log("press", ev);
+      }
+      document.addEventListener("pointerdown", _recordPress, true);
+      document.addEventListener("touchstart", _recordPress, { capture: true, passive: true });
+      function attPressedOn(el) {
+        return !!(_lastPress.el && el.contains(_lastPress.el) && _lastPress.t >= _attSheetOpenedAt);
+      }
+
+      // On-screen trace for diagnosing the sheet on a real phone. Enable by
+      // opening /m?attdbg=1 (sticky via localStorage); /m?attdbg=0 turns off.
+      const AttDbg = (() => {
+        let on = false;
+        try {
+          const q = new URLSearchParams(location.search).get("attdbg");
+          if (q === "1") localStorage.setItem("xemail_attdbg", "1");
+          if (q === "0") localStorage.removeItem("xemail_attdbg");
+          on = localStorage.getItem("xemail_attdbg") === "1";
+        } catch (_) {}
+        const lines = [];
+        let box = null;
+        const t0 = Date.now();
+        function desc(ev) {
+          if (!ev) return "";
+          const tg = ev.target;
+          const id = tg && (tg.id || (tg.className && String(tg.className).slice(0, 20)) || tg.tagName);
+          return `${ev.type}${ev.isTrusted ? "" : "(synthetic)"}@${id || "?"}`;
+        }
+        function log(what, ev) {
+          if (!on) return;
+          const sheetOpen = $("att_sheet") && $("att_sheet").classList.contains("open");
+          const since = _attSheetOpenedAt ? Date.now() - _attSheetOpenedAt : -1;
+          lines.push(`${((Date.now() - t0) / 1000).toFixed(2)} ${what} ${desc(ev)} open=${sheetOpen ? 1 : 0} +${since}ms`);
+          while (lines.length > 40) lines.shift();
+          if (!box) {
+            box = document.createElement("pre");
+            box.style.cssText = "position:fixed;top:0;left:0;right:0;max-height:38vh;overflow:auto;z-index:9999;margin:0;padding:4px 6px;font:10px/1.3 monospace;background:rgba(0,0,0,.8);color:#7f7;pointer-events:none;white-space:pre-wrap";
+            document.body.appendChild(box);
+          }
+          box.textContent = lines.slice().reverse().join("\n");
+        }
+        if (on) {
+          for (const t of ["visibilitychange", "pageshow", "pagehide", "focus", "blur"]) {
+            window.addEventListener(t, (e) => log("win", e), true);
+          }
+          document.addEventListener("click", (e) => log("click", e), true);
+          const sh = $("att_sheet");  // markup precedes this script
+          if (sh) new MutationObserver(() => log("class=" + sh.className)).observe(sh, { attributes: true, attributeFilter: ["class"] });
+        }
+        return { log, get on() { return on; } };
+      })();
+
+      function openAttachmentSheet(recordId, att) {
+        _attSheetOpenedAt = Date.now();
+        AttDbg.log("OPEN");
+        // Drop any focus left on a sheet button from the previous use so
+        // the browser doesn't route a stray activation to it.
+        if (document.activeElement && document.activeElement.blur) {
+          try { document.activeElement.blur(); } catch (_) {}
+        }
+        ATT_PENDING = { recordId, att };
+        $("att_sheet_title").textContent = att.filename || "附件";
+        const sizeTxt = fmtAttachSize(att.size);
+        const typeTxt = att.content_type || "";
+        $("att_sheet_meta").textContent = [sizeTxt, typeTxt].filter(Boolean).join(" · ");
+        // Hide the open-button hint by default; show a note when the file
+        // is likely to only download instead of preview.
+        const hint = $("att_sheet_hint");
+        if (mobilePreviewable(att)) {
+          hint.style.display = "none";
+          hint.textContent = "";
+        } else {
+          hint.style.display = "";
+          hint.textContent = "该文件浏览器通常无法直接预览,点「打开」会触发下载;点「用其他应用打开 / 转发」可调出系统分享菜单(微信、WPS、保存到文件…)。";
+        }
+        // navigator.share with files may be unsupported — gray out the share
+        // button when we can tell in advance.
+        const shareBtn = $("att_sheet_share");
+        shareBtn.disabled = false;
+        shareBtn.title = "";
+        if (typeof navigator.share !== "function") {
+          shareBtn.disabled = true;
+          shareBtn.title = "当前浏览器不支持系统分享";
+        }
+        const sheetEl = $("att_sheet");
+        clearTimeout(_attSheetOffTimer);
+        sheetEl.classList.remove("open");
+        sheetEl.classList.remove("sheet-off");
+        void sheetEl.offsetHeight;  // commit the off-screen start position
+        requestAnimationFrame(() => {
+          if (ATT_PENDING) sheetEl.classList.add("open");
+        });
+        $("scrim").classList.add("open");
+        $("att_sheet").setAttribute("aria-hidden", "false");
+      }
+
+      function closeAttachmentSheet(why) {
+        AttDbg.log("CLOSE:" + (typeof why === "string" ? why : "?"), why && why.type ? why : null);
+        $("att_sheet").classList.remove("open");
+        $("att_sheet").setAttribute("aria-hidden", "true");
+        if (!$("drawer").classList.contains("open")) {
+          $("scrim").classList.remove("open");
+        }
+        ATT_PENDING = null;
+        // Drop it from layout once the slide-down finishes (see .sheet-off).
+        clearTimeout(_attSheetOffTimer);
+        _attSheetOffTimer = setTimeout(() => {
+          if (!ATT_PENDING) $("att_sheet").classList.add("sheet-off");
+        }, 260);
+      }
+
+      function attachmentOpenInline() {
+        if (!ATT_PENDING) return;
+        const { recordId, att } = ATT_PENDING;
+        // Let the browser decide preview-vs-download based on Content-Type.
+        // On iOS Safari, images/PDF open inline; .docx/.xlsx download and the
+        // native "在...中打开" sheet surfaces automatically from the Files app.
+        const url = attachmentUrlM(recordId, att.filename);
+        window.open(url, "_blank", "noopener");
+        closeAttachmentSheet();
+      }
+
+      function attachmentForceDownload() {
+        if (!ATT_PENDING) return;
+        const { recordId, att } = ATT_PENDING;
+        const url = attachmentUrlM(recordId, att.filename, true);
+        // Trigger a download via anchor — same session cookie, no new tab.
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = att.filename || "attachment";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        closeAttachmentSheet();
+        toast("已开始下载", "success");
+      }
+
+      async function attachmentShare() {
+        if (!ATT_PENDING) return;
+        const { recordId, att } = ATT_PENDING;
+        if (typeof navigator.share !== "function") {
+          toast("当前浏览器不支持系统分享", "error");
+          return;
+        }
+        const btn = $("att_sheet_share");
+        const orig = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "📤 准备中…";
+        try {
+          const url = attachmentUrlM(recordId, att.filename);
+          const resp = await fetch(url, { credentials: "same-origin" });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const blob = await resp.blob();
+          const type = att.content_type || blob.type || "application/octet-stream";
+          const file = new File([blob], att.filename || "attachment", { type });
+          // Some browsers implement navigator.share but not files. Probe
+          // with canShare first and fall back to URL-only share if needed.
+          let payload = { files: [file], title: att.filename || "附件" };
+          if (typeof navigator.canShare === "function" && !navigator.canShare(payload)) {
+            // Fallback: share the URL only — iOS/Android will show the share
+            // sheet with "复制链接 / 发送到微信 / 发送到邮件" etc. The target
+            // app needs session cookies to actually fetch the URL, so this is
+            // mostly useful as a copy-link affordance when file-share is off.
+            payload = { url: new URL(url, window.location.origin).toString(), title: att.filename || "附件" };
+          }
+          await navigator.share(payload);
+          closeAttachmentSheet();
+        } catch (err) {
+          // AbortError = user cancelled the native sheet — silent.
+          if (err && err.name !== "AbortError") {
+            toast("分享失败:" + (err.message || err), "error");
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+
+      // ===== Actions =====
+      function selectFolder(key) {
+        State.currentFolder = key;
+        // Switching folders is a fresh browsing intent — drop any lingering
+        // keyword so the new folder doesn't open already-filtered.
+        State.search = "";
+        closeDrawer();
+        location.hash = "#/";
+        renderDrawerFolders();
+        // No refetch — allEmails already holds everything. Just slice and
+        // re-render. Keeps folder-switch instant.
+        applyFolderFilter();
+        renderList();
+      }
+
+      async function openMail(id) {
+        location.hash = "#/mail/" + encodeURIComponent(id);
+      }
+
+      function goBack() {
+        State.currentEmail = null;
+        const h = location.hash || "";
+        location.hash = h.startsWith("#/sent/") ? "#/sent" : "#/";
+      }
+
+      async function doRefresh() {
+        await Promise.all([loadFolders(), loadEmails()]);
+        toast("已刷新", "success");
+      }
+
+      // Shared poll loop for the 收取邮件 task. Starts (or reattaches to)
+      // the task, polls /api/tasks/{id}, and updates the drawer button
+      // label with live phase + counters so the user can see progress
+      // without a modal. Resolves when the task reaches a terminal state.
+      //
+      // Was broken: checked `status.state` ∈ {success, failed, cancelled}
+      // but the backend TaskInfo exposes `status` ∈ {done, error, cancelled}.
+      // The poll never saw completion, ran the full 60 s cap, and always
+      // ended with "仍在进行中,稍后刷新查看" — which is the "slow on mobile"
+      // symptom the user reported.
+      async function pollReceiveTask(tid, { onDone }) {
+        const btn = $("drw_receive");
+        // Faster first tick (300 ms) matches desktop; after that, 1 s —
+        // long enough to not hammer the backend on long IMAP sweeps.
+        let delay = 300;
+        // 20 min cap (1200 s @ 1 s each). Real initial-sync runs can
+        // exceed the old 60 s cap easily.
+        const maxIters = 1200;
+        for (let i = 0; i < maxIters; i++) {
+          await new Promise((r) => setTimeout(r, delay));
+          delay = 1000;
+          let info;
+          try {
+            info = await apiJson(`/api/tasks/${encodeURIComponent(tid)}`);
+          } catch (_) {
+            // Transient fetch error — keep polling, bail only on terminal.
+            continue;
+          }
+          // Live progress in the drawer button.
+          const p = info.progress || {};
+          const phase = p.phase || "";
+          const phaseTxt =
+            phase === "connecting" ? "连接邮箱…" :
+            phase === "searching"  ? "搜索新邮件…" :
+            phase === "processing" ? (p.total ? `收取中 ${p.index || 0}/${p.total}` : "收取中…") :
+            phase === "saving"     ? "保存中…" :
+            phase === "done"       ? "已完成" : "收取中…";
+          btn.innerHTML = `<span class="spinner"></span> ${escapeHtml(phaseTxt)}`;
+
+          if (info.status === "done" || info.status === "error" || info.status === "cancelled") {
+            const auto = !!(info.progress && info.progress.auto);
+            if (info.status === "done") {
+              const r = info.result || {};
+              const f = r.fetched ?? 0;
+              const s = r.stored ?? 0;
+              if (!auto) toast(`收取完成: 服务器返回 ${f} 封,新增 ${s} 封`, "success");
+              else if (s > 0) toast(`自动收信:新增 ${s} 封`, "success");
+              await loadEmails({ quiet: auto });
+            } else if (info.status === "cancelled") {
+              toast("收取已取消", "info");
+            } else {
+              toast("收取失败:" + (info.error || "未知错误"), "error");
+            }
+            if (typeof onDone === "function") onDone(info);
+            return info;
+          }
+        }
+        toast("收取仍在进行中,请稍后下拉刷新", "info");
+        return null;
+      }
+
+      async function doReceive() {
+        closeDrawer();
+        const btn = $("drw_receive");
+        const old = btn.textContent;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="spinner"></span> 启动收取…`;
+        try {
+          // Start the background task and poll until done. Reusing the same
+          // endpoints the desktop uses so there's no behavioral drift. If
+          // one is already running for this user, the backend hands it back
+          // (idempotent start), so we transparently reattach.
+          const task = await apiJson("/api/tasks/receive/start", { method: "POST" });
+          const tid = task.id || task.task_id;
+          if (!tid) { toast("收取任务已启动", "success"); return; }
+          await pollReceiveTask(tid, {});
+        } catch (err) {
+          toast("收取失败:" + err.message, "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = old;
+        }
+      }
+
+      // On page load / hash change, reattach to any in-flight receive task
+      // the user left running (e.g. clicked 收取 on desktop, then switched
+      // to phone; or backgrounded the mobile tab while a fetch ran). This
+      // is a silent reattach — no toast on entry, only on completion.
+      let _reattachBusy = false;
+      async function reattachActiveReceiveTask() {
+        if (_reattachBusy) return;
+        _reattachBusy = true;
+        try {
+          const resp = await apiJson("/api/tasks/active");
+          const task = resp && resp.task;
+          if (!task || task.kind !== "receive") return;
+          if (task.status === "done" || task.status === "error" || task.status === "cancelled") {
+            return;  // already finished; a prior poll surfaced the result
+          }
+          const btn = $("drw_receive");
+          const old = btn.textContent;
+          btn.disabled = true;
+          try {
+            await pollReceiveTask(task.id, {});
+          } finally {
+            btn.disabled = false;
+            btn.textContent = old;
+          }
+        } catch (_) {
+          // Best-effort — don't surface errors; the next manual 收取 will
+          // show them.
+        } finally {
+          _reattachBusy = false;
+        }
+      }
+
+      // Server-side auto-receive keeps fetching while this page is closed or
+      // backgrounded. Follow any running fetch, and when the phone brings
+      // the tab back, quietly pull the latest list.
+      function installAutoReceiveFollower() {
+        setInterval(() => {
+          if (!document.hidden) reattachActiveReceiveTask();
+        }, 60 * 1000);
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) return;
+          reattachActiveReceiveTask();
+          if (Date.now() - _lastEmailsLoad > 60 * 1000) loadEmails({ quiet: true });
+        });
+      }
+
+      // State for the AI-suggest sheet. Set on open, cleared on close.
+      // direction ∈ "mark" | "unmark" — mirrors the flip we already applied.
+      let IMPORTANCE_PENDING = null;
+
+      function closeImportanceSheet() {
+        $("imp_sheet").classList.remove("open");
+        $("imp_sheet").setAttribute("aria-hidden", "true");
+        if (!$("drawer").classList.contains("open")) {
+          $("scrim").classList.remove("open");
+        }
+        IMPORTANCE_PENDING = null;
+      }
+
+      // Click ⭐: flip the flag FIRST (immediate visual feedback), then
+      // open the suggest sheet and fetch the AI candidate in the
+      // background. Same "flip-first, suggest-after" pattern as desktop —
+      // a slow LLM never delays the toggle itself.
+      // Merge a server-echoed email update into State.allEmails so drawer
+      // counts stay in sync after local mutations. The caller still owns
+      // State.currentEmail (which is usually the same object reference).
+      function patchEmailInAll(id, patch) {
+        const list = State.allEmails || [];
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx < 0) return;
+        list[idx] = { ...list[idx], ...patch };
+      }
+
+      async function toggleImportant() {
+        if (!State.currentEmail) return;
+        const e = State.currentEmail;
+        const next = !e.important;
+        try {
+          const updated = await apiJson(`/api/emails/${encodeURIComponent(e.id)}/update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ important: next }),
+          });
+          e.important = updated.important;
+          e.handled = updated.handled;
+          patchEmailInAll(e.id, { important: updated.important, handled: updated.handled });
+          renderDrawerFolders();
+          syncBottombar(e);
+          toast(next ? "已标为重要,正在分析经验…" : "已取消重要,正在分析经验…", "success");
+          openSuggestSheet(e, next ? "mark" : "unmark");
+        } catch (err) {
+          toast("更新失败:" + err.message, "error");
+        }
+      }
+
+      async function openSuggestSheet(item, direction) {
+        IMPORTANCE_PENDING = { item, direction, duplicateOf: null };
+        const summary = `${item.from_email || "(无发件人)"} · ${item.subject || "(无主题)"}  ·  ⭐ ${direction === "mark" ? "标为重要" : "取消重要"}`;
+        $("imp_sheet_summary").textContent = summary;
+
+        // Reset sheet to loading state.
+        $("imp_sheet_loading").style.display = "";
+        $("imp_sheet_content").style.display = "none";
+        $("imp_sheet_error").style.display = "none";
+        $("imp_sheet_dup_hint").style.display = "none";
+        $("imp_sheet_text").value = "";
+        $("imp_sheet_reason").textContent = "";
+        $("imp_sheet_add").disabled = true;
+        $("imp_sheet_reuse").style.display = "none";
+        $("imp_sheet_reuse").disabled = false;
+        $("imp_sheet_skip").disabled = false;
+
+        $("imp_sheet").classList.add("open");
+        $("scrim").classList.add("open");
+        $("imp_sheet").setAttribute("aria-hidden", "false");
+
+        let suggestion;
+        try {
+          suggestion = await apiJson(
+            `/api/emails/${encodeURIComponent(item.id)}/importance/suggest`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ direction }),
+            },
+          );
+        } catch (err) {
+          $("imp_sheet_loading").style.display = "none";
+          $("imp_sheet_error").style.display = "";
+          $("imp_sheet_error").textContent = "获取候选失败: " + (err.message || err);
+          return;
+        }
+
+        // The user may have closed the sheet or flipped another email
+        // while the request was in flight.
+        if (!IMPORTANCE_PENDING || IMPORTANCE_PENDING.item.id !== item.id) return;
+
+        $("imp_sheet_loading").style.display = "none";
+        $("imp_sheet_content").style.display = "";
+        const candidate = (suggestion.candidate_text || "").trim();
+        $("imp_sheet_text").value = candidate;
+        $("imp_sheet_add").disabled = !candidate;
+
+        if (suggestion.error && !candidate) {
+          $("imp_sheet_error").style.display = "";
+          $("imp_sheet_error").textContent = "❗ " + suggestion.error;
+        }
+        if (suggestion.reason) {
+          $("imp_sheet_reason").textContent = "💡 " + suggestion.reason;
+        }
+
+        IMPORTANCE_PENDING.duplicateOf = suggestion.duplicate_of || null;
+        if (suggestion.duplicate_of && suggestion.similar_text) {
+          $("imp_sheet_dup_hint").style.display = "";
+          $("imp_sheet_dup_hint").innerHTML =
+            "⚠️ 检测到与已有经验重复,建议直接复用:<br>" +
+            `<span style="margin-top:4px;display:inline-block">『${escapeHtml(suggestion.similar_text)}』</span>`;
+          $("imp_sheet_reuse").style.display = "";
+        }
+      }
+
+      async function confirmSuggest(action) {
+        if (!IMPORTANCE_PENDING) { closeImportanceSheet(); return; }
+        const { item, duplicateOf } = IMPORTANCE_PENDING;
+        const btnAdd = $("imp_sheet_add");
+        const btnReuse = $("imp_sheet_reuse");
+        const btnSkip = $("imp_sheet_skip");
+        for (const b of [btnAdd, btnReuse, btnSkip]) b.disabled = true;
+        let body;
+        if (action === "add") {
+          body = { action: "add", text: ($("imp_sheet_text").value || "").trim() };
+        } else if (action === "reuse") {
+          body = { action: "reuse", reuse_id: duplicateOf };
+        } else {
+          body = { action: "skip" };
+        }
+        try {
+          const res = await apiJson(
+            `/api/emails/${encodeURIComponent(item.id)}/importance/confirm`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            },
+          );
+          if (res.status === "added") toast("已新增一条经验", "success");
+          else if (res.status === "reused") toast("已复用现有经验,未新增重复", "success");
+          else toast("经验未记录", "info");
+          closeImportanceSheet();
+        } catch (err) {
+          toast(err.message || "操作失败", "error");
+          for (const b of [btnAdd, btnReuse, btnSkip]) b.disabled = false;
+        }
+      }
+
+      // Tiny HTML-escape helper for inserting user text into the dup hint.
+      function escapeHtml(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      // ===== List search =====
+      // Pure client-side fulltext filter — mirrors desktop's default
+      // "fulltext" scope (subject + participants + body). body_html isn't
+      // loaded in the list payload, so HTML-only emails can miss on body
+      // hits; that's a known limitation shared with desktop's lazy path.
+      function matchesSearch(item, q) {
+        // Build once; join with newlines so a phrase can't straddle fields.
+        const haystack = [
+          item.subject,
+          item.from_email,
+          item.to_email,
+          item.cc_email,
+          item.from_raw,
+          item.to_raw,
+          item.cc_raw,
+          item.body,
+        ].filter(Boolean).join("\n").toLowerCase();
+        return haystack.includes(q);
+      }
+
+      let _searchDebounce = null;
+      // Pick the right topbar for the current view. List view keeps the
+      // search bar visible whenever a filter is active (so the back-from-
+      // detail path doesn't mysteriously still-filter under a normal
+      // topbar); detail view always uses normal (dedicated ← chrome).
+      function refreshTopbarForList() {
+        if (State.search) {
+          $("topbar_normal").style.display = "none";
+          $("topbar_search").style.display = "";
+          const input = $("search_input");
+          if (document.activeElement !== input) input.value = State.search;
+          $("btn_search_clear").style.display = input.value ? "" : "none";
+        } else {
+          $("topbar_search").style.display = "none";
+          $("topbar_normal").style.display = "";
+        }
+      }
+
+      function openSearchMode() {
+        // Search is a list-only feature. If we're in a reading view, go
+        // back first so the user actually sees results.
+        if (State.currentEmail) goBack();
+        $("topbar_normal").style.display = "none";
+        $("topbar_search").style.display = "";
+        const input = $("search_input");
+        input.value = State.search || "";
+        $("btn_search_clear").style.display = input.value ? "" : "none";
+        setTimeout(() => input.focus(), 50);
+      }
+
+      function closeSearchMode() {
+        $("topbar_search").style.display = "none";
+        $("topbar_normal").style.display = "";
+        if (State.search) {
+          State.search = "";
+          renderList();
+        }
+      }
+
+      function onSearchInput() {
+        const val = $("search_input").value || "";
+        $("btn_search_clear").style.display = val ? "" : "none";
+        if (_searchDebounce) clearTimeout(_searchDebounce);
+        _searchDebounce = setTimeout(() => {
+          State.search = val.trim();
+          renderList();
+        }, 200);
+      }
+
+      function clearSearchInput() {
+        const input = $("search_input");
+        input.value = "";
+        $("btn_search_clear").style.display = "none";
+        State.search = "";
+        renderList();
+        input.focus();
+      }
+
+      async function toggleRead() {
+        if (!State.currentEmail) return;
+        const e = State.currentEmail;
+        const next = !e.read;
+        try {
+          const updated = await apiJson(`/api/emails/${encodeURIComponent(e.id)}/update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ read: next }),
+          });
+          e.read = updated.read;
+          syncBottombar(e);
+          toast(next ? "已标为已读" : "已标为未读", "success");
+        } catch (err) {
+          toast("更新失败:" + err.message, "error");
+        }
+      }
+
+      async function toggleHandled() {
+        if (!State.currentEmail) return;
+        const e = State.currentEmail;
+        const next = !e.handled;
+        try {
+          const updated = await apiJson(`/api/emails/${encodeURIComponent(e.id)}/update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ handled: next }),
+          });
+          e.handled = updated.handled;
+          e.important = updated.important;
+          patchEmailInAll(e.id, { important: updated.important, handled: updated.handled });
+          renderDrawerFolders();
+          syncBottombar(e);
+          toast(next ? "已标为已处理" : "已恢复为重要", "success");
+        } catch (err) {
+          toast("更新失败:" + err.message, "error");
+        }
+      }
+
+      async function deleteCurrent() {
+        if (!State.currentEmail) return;
+        if (!confirm(`删除「${State.currentEmail.subject || "该邮件"}」?\n（会移入回收站,可在桌面版恢复）`)) return;
+        const e = State.currentEmail;
+        try {
+          await apiJson(`/api/emails/${encodeURIComponent(e.id)}/update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ deleted: true }),
+          });
+          // Drop from both allEmails and the filtered view so Back shows a
+          // fresh set and the drawer counts drop by one.
+          State.allEmails = (State.allEmails || []).filter((x) => x.id !== e.id);
+          State.emails = State.emails.filter((x) => x.id !== e.id);
+          renderDrawerFolders();
+          toast("已移到回收站", "success");
+          goBack();
+        } catch (err) {
+          toast("删除失败:" + err.message, "error");
+        }
+      }
+
+      async function doLogout() {
+        try {
+          await api("/api/auth/logout", { method: "POST" });
+        } catch (_) {}
+        window.location.replace("/login");
+      }
+
+      async function switchAccount(id) {
+        if (!id || id === State.activeAccountId) return;
+        try {
+          await apiJson(`/api/accounts/${encodeURIComponent(id)}/activate`, { method: "POST" });
+          State.activeAccountId = id;
+          // Match the login landing view — jump straight to ⭐ 重要 on the
+          // newly-active account.
+          State.currentFolder = SPECIAL_IMPORTANT;
+          State.search = "";
+          await loadFolders();
+          await loadEmails();
+          closeDrawer();
+          toast("已切换账号", "success");
+        } catch (err) {
+          toast("切换失败:" + err.message, "error");
+        }
+      }
+
+      // ===== Reply view =====
+      function subjectAlreadyReply(subject) {
+        return /^\s*(re|回复)\s*(\[\d+\])?\s*[:：]/i.test(subject || "");
+      }
+
+      function buildReplyQuote(item) {
+        const lines = ["-------- 原邮件 --------"];
+        const fromLine = (item.from_raw || item.from_email || "").trim();
+        const toLine = (item.to_raw || item.to_email || "").trim();
+        const ccLine = (item.cc_raw || item.cc_email || "").trim();
+        if (fromLine) lines.push(`发件人: ${fromLine}`);
+        if (toLine) lines.push(`收件人: ${toLine}`);
+        if (ccLine) lines.push(`抄送: ${ccLine}`);
+        if (item.received_at) lines.push(`时间: ${item.received_at}`);
+        if (item.subject) lines.push(`主题: ${item.subject}`);
+        lines.push("");
+        const body = (item.body || "").trim();
+        if (body) for (const line of body.split("\n")) lines.push("> " + line);
+        else lines.push("> (原邮件无纯文本正文)");
+        return lines.join("\n");
+      }
+
+      // Shared reset of the composer form between reply and new-mail modes.
+      function resetComposer() {
+        $("rp_intent").value = "";
+        $("rp_cc").value = "";
+        $("rp_generate").disabled = false;
+        $("rp_send").disabled = false;
+        $("rp_send").textContent = "↑ 发送";
+        $("rp_summary_panel").style.display = "none";
+        $("rp_summary_body").textContent = "正在读取…";
+        $("rp_save_status").textContent = "";
+        $("rp_reply_all_btn").style.display = "none";
+        $("rp_fwd_att_row").style.display = "none";
+        $("rp_body_label").textContent = "正文(生成后可编辑;「-------- 原邮件 --------」以下不要动)";
+        if (_draftSaveTimer) { clearTimeout(_draftSaveTimer); _draftSaveTimer = null; }
+      }
+
+      // Snapshot the composer fields so auto-save can tell whether the user
+      // actually typed anything beyond the pristine pre-filled state.
+      function snapshotComposerInitial() {
+        return {
+          to: $("rp_to").value,
+          cc: $("rp_cc").value,
+          bcc: "",
+          subject: $("rp_subject").value,
+          body: $("rp_body").value,
+        };
+      }
+
+      function composerIsDirty() {
+        if (!State.compose || !State.compose.initial) return false;
+        const init = State.compose.initial;
+        return (
+          $("rp_to").value !== init.to ||
+          $("rp_cc").value !== init.cc ||
+          $("rp_subject").value !== init.subject ||
+          $("rp_body").value !== init.body
+        );
+      }
+
+      function composerIsEmpty() {
+        return (
+          !$("rp_to").value.trim() &&
+          !$("rp_cc").value.trim() &&
+          !$("rp_subject").value.trim() &&
+          !$("rp_body").value.trim()
+        );
+      }
+
+      // ===== Intent history (shared with desktop via same localStorage key) =====
+      const AR_HISTORY_KEY = "xemail.autoReplyIntentHistory.v1";
+      const AR_HISTORY_MAX = 10;
+
+      function loadIntentHistory() {
+        try {
+          const raw = localStorage.getItem(AR_HISTORY_KEY);
+          if (!raw) return [];
+          const arr = JSON.parse(raw);
+          return Array.isArray(arr)
+            ? arr.filter((x) => x && typeof x.text === "string")
+            : [];
+        } catch (_) { return []; }
+      }
+
+      function pushIntentHistory(text) {
+        const t = (text || "").trim();
+        if (!t) return;
+        const arr = loadIntentHistory();
+        const filtered = arr.filter((x) => (x.text || "") !== t);
+        filtered.unshift({ text: t, savedAt: new Date().toISOString() });
+        while (filtered.length > AR_HISTORY_MAX) filtered.pop();
+        try { localStorage.setItem(AR_HISTORY_KEY, JSON.stringify(filtered)); }
+        catch (_) {}
+      }
+
+      function _formatHistoryTime(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return "";
+        const today = new Date();
+        const sameDay =
+          d.getFullYear() === today.getFullYear() &&
+          d.getMonth() === today.getMonth() &&
+          d.getDate() === today.getDate();
+        const pad = (n) => String(n).padStart(2, "0");
+        const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        return sameDay ? `今天 ${hm}` : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+      }
+
+      function openIntentSheet() {
+        // Don't let the importance sheet be open at the same time.
+        if ($("imp_sheet").classList.contains("open")) closeImportanceSheet();
+        const items = loadIntentHistory();
+        const list = $("intent_sheet_list");
+        if (items.length === 0) {
+          list.innerHTML = `<div class="list-empty" style="padding:20px 0">还没有历史意图。<br>每次成功生成后,意图会自动保存到这里(与桌面版共享)。</div>`;
+        } else {
+          list.innerHTML = "";
+          items.forEach((it, idx) => {
+            const row = document.createElement("div");
+            row.style.cssText =
+              "padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer;background:var(--surface)";
+            row.innerHTML = `
+              <div style="font-size:14px;color:var(--text);line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical"></div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:4px"></div>
+            `;
+            row.querySelector("div:first-child").textContent = it.text;
+            row.querySelector("div:last-child").textContent = _formatHistoryTime(it.savedAt);
+            row.addEventListener("click", () => pickIntentItem(idx));
+            list.appendChild(row);
+          });
+        }
+        $("intent_sheet").classList.add("open");
+        $("scrim").classList.add("open");
+        $("intent_sheet").setAttribute("aria-hidden", "false");
+      }
+
+      function closeIntentSheet() {
+        $("intent_sheet").classList.remove("open");
+        $("intent_sheet").setAttribute("aria-hidden", "true");
+        if (
+          !$("drawer").classList.contains("open") &&
+          !$("imp_sheet").classList.contains("open")
+        ) {
+          $("scrim").classList.remove("open");
+        }
+      }
+
+      function pickIntentItem(idx) {
+        const items = loadIntentHistory();
+        const it = items[idx];
+        if (!it) return;
+        $("rp_intent").value = it.text;
+        closeIntentSheet();
+        // Give the textarea focus so the keyboard appears for edits.
+        setTimeout(() => {
+          $("rp_intent").focus();
+          try { $("rp_intent").setSelectionRange(it.text.length, it.text.length); }
+          catch (_) {}
+        }, 220);
+      }
+
+      // Parse a comma-separated address header into [{display, email}].
+      // Display is the raw piece ("Name <addr>" or "addr"); email is the
+      // lowercased address portion used for dedup.
+      function parseAddressList(s) {
+        if (!s) return [];
+        const out = [];
+        for (const piece of String(s).split(",")) {
+          const trimmed = piece.trim();
+          if (!trimmed) continue;
+          const m = trimmed.match(/<([^<>]+)>\s*$/);
+          const email = (m ? m[1] : trimmed).trim().toLowerCase();
+          if (!email || !email.includes("@")) continue;
+          out.push({ display: trimmed, email });
+        }
+        return out;
+      }
+
+      function selfEmailsLower() {
+        const self = new Set();
+        const active = (State.accounts || []).find((a) => a.id === State.activeAccountId);
+        const e = (active && active.settings && active.settings.sender_email || "").toLowerCase();
+        if (e) self.add(e);
+        return self;
+      }
+
+      // Fill the Cc field with every address on the original (To + Cc),
+      // minus self, minus the sender who's already on the reply's To.
+      // Mirrors desktop's replyAllToEmail.
+      function fillReplyAll() {
+        if (!State.compose || State.compose.mode !== "reply" || !State.compose.item) {
+          toast("仅在回复邮件时可用", "error");
+          return;
+        }
+        const item = State.compose.item;
+        const self = selfEmailsLower();
+        const fromAddrs = parseAddressList(item.from_raw || item.from_email || "");
+        const toAddrs = parseAddressList(item.to_raw || item.to_email || "");
+        const ccAddrs = parseAddressList(item.cc_raw || item.cc_email || "");
+        const seen = new Set();
+        for (const a of fromAddrs) seen.add(a.email);
+        const cc = [];
+        for (const list of [toAddrs, ccAddrs]) {
+          for (const a of list) {
+            if (self.has(a.email) || seen.has(a.email)) continue;
+            seen.add(a.email);
+            cc.push(a.display);
+          }
+        }
+        $("rp_cc").value = cc.join(", ");
+        if (cc.length === 0) toast("没有可抄送的其他收件人", "info");
+        else toast(`已填入 ${cc.length} 位抄送`, "success");
+        // Trigger a save of the new state.
+        scheduleDraftSave();
+      }
+
+      // Called from the input listeners on to/subject/body. Debounced 3s.
+      function scheduleDraftSave() {
+        if (_draftSaveTimer) clearTimeout(_draftSaveTimer);
+        _draftSaveTimer = setTimeout(saveDraftNow, 3000);
+      }
+
+      async function saveDraftNow() {
+        _draftSaveTimer = null;
+        if (!State.compose) return;
+        if (composerIsEmpty()) return;        // all-blank form — nothing worth saving
+        if (!composerIsDirty()) return;       // unchanged from pre-filled state
+        const payload = {
+          to: $("rp_to").value.trim(),
+          cc: $("rp_cc").value.trim(),
+          subject: $("rp_subject").value,
+          body: $("rp_body").value,
+        };
+        if (State.compose.draftId) payload.id = State.compose.draftId;
+        try {
+          const res = await apiJson("/api/drafts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          State.compose.draftId = res.id;
+          // After a successful save the "clean" baseline moves to what we
+          // just persisted; subsequent edits will be flagged dirty again.
+          State.compose.initial = snapshotComposerInitial();
+          const d = new Date();
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mm = String(d.getMinutes()).padStart(2, "0");
+          $("rp_save_status").textContent = `✓ 已保存 ${hh}:${mm}`;
+        } catch (err) {
+          $("rp_save_status").textContent = "⚠ 草稿保存失败";
+        }
+      }
+
+      async function openReply(emailId) {
+        // Metadata (subject, from/to, headers, received_at) is already in
+        // the in-memory list. Body isn't — fetch it from /body so the quote
+        // includes the original text.
+        const meta = State.emails.find((e) => e.id === emailId);
+        if (!meta) {
+          toast("请先回到收件箱,再从邮件详情点回复", "error");
+          history.replaceState(null, "", "#/");
+          router();
+          return;
+        }
+        let item = { ...meta };
+        try {
+          const bodyRes = await apiJson(`/api/emails/${encodeURIComponent(emailId)}/body`);
+          item = { ...item, ...bodyRes };
+        } catch (_) { /* best-effort — body may be empty */ }
+        State.compose = { mode: "reply", originalId: emailId, item, draftId: null, initial: null };
+        State.replying = State.compose;  // legacy alias; one more pass could drop it
+
+        resetComposer();
+        const origSubject = (item.subject || "").trim();
+        const subject = subjectAlreadyReply(origSubject) ? origSubject : `Re: ${origSubject}`;
+        $("rp_title").textContent = subject || "回复";
+        $("rp_intent_label").textContent =
+          "回复意图(告诉 AI 你想表达什么,一两句话即可)";
+        $("rp_to").value = item.from_email || "";
+        $("rp_subject").value = subject;
+        $("rp_generate").textContent = "✨ AI 生成回复";
+        const looksEnglish = /^[\x00-\x7f\s]*$/.test(
+          (item.subject || "") + "\n" + (item.body || "").slice(0, 400),
+        );
+        $("rp_lang").value = looksEnglish ? "en" : "zh";
+        $("rp_body").value = "\n\n" + buildReplyQuote(item);
+        // Reply mode: offer the 回复全部 quick-fill. Only show when the
+        // original actually has other recipients to fill in.
+        const hasMoreRecipients = [
+          item.to_raw, item.to_email, item.cc_raw, item.cc_email,
+        ].some((s) => (s || "").includes(","))
+          || (item.cc_email || item.cc_raw || "").trim().length > 0;
+        $("rp_reply_all_btn").style.display = hasMoreRecipients ? "" : "none";
+        // Pristine snapshot — auto-save will only trigger once the user
+        // changes something.
+        State.compose.initial = snapshotComposerInitial();
+
+        $("view_reply").classList.add("open");
+        $("view_reply").setAttribute("aria-hidden", "false");
+
+        // English-only pre-flight summary, background fetch.
+        try {
+          const sres = await apiJson(`/api/emails/${encodeURIComponent(emailId)}/reply-summary`);
+          if (sres && sres.is_english && sres.summary) {
+            $("rp_summary_panel").style.display = "";
+            $("rp_summary_body").textContent = sres.summary;
+          }
+        } catch (_) { /* summary is a nicety, never block reply */ }
+      }
+
+      // Same quote format as desktop (the 已转发 backfill parses 时间/主题).
+      function buildForwardQuote(item) {
+        const lines = ["-------- 转发邮件 --------"];
+        const fromLine = (item.from_raw || item.from_email || "").trim();
+        const toLine = (item.to_raw || item.to_email || "").trim();
+        const ccLine = (item.cc_raw || item.cc_email || "").trim();
+        if (fromLine) lines.push(`发件人: ${fromLine}`);
+        if (toLine) lines.push(`收件人: ${toLine}`);
+        if (ccLine) lines.push(`抄送: ${ccLine}`);
+        if (item.received_at) lines.push(`时间: ${item.received_at}`);
+        if (item.subject) lines.push(`主题: ${item.subject}`);
+        lines.push("");
+        const body = (item.body || "").trim();
+        lines.push(body || "(原邮件无纯文本正文)");
+        return lines.join("\n");
+      }
+
+      async function openForward(emailId) {
+        const meta = (State.emails || []).find((e) => e.id === emailId)
+          || (State.allEmails || []).find((e) => e.id === emailId)
+          || (State.currentEmail && State.currentEmail.id === emailId ? State.currentEmail : null);
+        if (!meta) {
+          toast("请先回到收件箱,再从邮件详情点转发", "error");
+          history.replaceState(null, "", "#/");
+          router();
+          return;
+        }
+        let item = { ...meta };
+        try {
+          const bodyRes = await apiJson(`/api/emails/${encodeURIComponent(emailId)}/body`);
+          item = { ...item, ...bodyRes };
+        } catch (_) { /* best-effort */ }
+        State.compose = { mode: "forward", originalId: emailId, item, draftId: null, initial: null };
+        State.replying = State.compose;
+        resetComposer();
+        const orig = (item.subject || "").trim();
+        const subject = /^\s*(fwd?|转发)\s*[:：]/i.test(orig) ? orig : `Fwd: ${orig}`;
+        $("rp_title").textContent = subject || "转发";
+        $("rp_intent_label").textContent =
+          "转发说明(可选:告诉 AI 想对收件人说什么,会写在转发内容上方)";
+        $("rp_to").value = "";
+        $("rp_subject").value = subject;
+        $("rp_generate").textContent = "✨ AI 生成说明";
+        $("rp_body_label").textContent = "正文(可在上方写说明;「-------- 转发邮件 --------」以下为转发内容)";
+        $("rp_lang").value = "zh";
+        $("rp_body").value = "\n\n" + buildForwardQuote(item);
+        const atts = item.attachments || [];
+        if (atts.length) {
+          $("rp_fwd_att").checked = true;
+          $("rp_fwd_att_text").textContent = `附带原邮件的 ${atts.length} 个附件`;
+          $("rp_fwd_att_row").style.display = "";
+        }
+        State.compose.initial = snapshotComposerInitial();
+        $("view_reply").classList.add("open");
+        $("view_reply").setAttribute("aria-hidden", "false");
+        setTimeout(() => $("rp_to").focus(), 250);
+      }
+
+      function openCompose() {
+        State.compose = { mode: "new", originalId: null, item: null, draftId: null, initial: null };
+        State.replying = State.compose;
+        resetComposer();
+        $("rp_title").textContent = "写新邮件";
+        $("rp_intent_label").textContent =
+          "撰写意图(告诉 AI 你想说什么,一两句话即可;也可以直接在下面手写正文)";
+        $("rp_to").value = "";
+        $("rp_subject").value = "";
+        $("rp_body").value = "";
+        $("rp_generate").textContent = "✨ AI 生成正文";
+        $("rp_lang").value = "zh";
+        State.compose.initial = snapshotComposerInitial();
+        $("view_reply").classList.add("open");
+        $("view_reply").setAttribute("aria-hidden", "false");
+      }
+
+      // Resume editing an existing draft. Loads the draft into the composer
+      // in "new" mode (reply context — which draft records don't preserve —
+      // is already baked into the body as the quote block).
+      function openDraftById(draftId) {
+        const d = (State.drafts || []).find((x) => x.id === draftId);
+        if (!d) {
+          toast("草稿不存在或已删除", "error");
+          location.hash = "#/drafts";
+          return;
+        }
+        State.compose = {
+          mode: "new",
+          originalId: null,
+          item: null,
+          draftId: d.id,
+          initial: null,
+        };
+        State.replying = State.compose;
+        resetComposer();
+        $("rp_title").textContent = d.subject ? d.subject : "草稿";
+        $("rp_intent_label").textContent =
+          "撰写意图(告诉 AI 你想说什么,一两句话即可;也可以直接在下面手写正文)";
+        $("rp_to").value = d.to || "";
+        $("rp_cc").value = d.cc || "";
+        $("rp_subject").value = d.subject || "";
+        $("rp_body").value = d.body || "";
+        $("rp_generate").textContent = "✨ AI 生成正文";
+        $("rp_lang").value = "zh";
+        State.compose.initial = snapshotComposerInitial();
+        $("rp_save_status").textContent = "草稿编辑中";
+        $("view_reply").classList.add("open");
+        $("view_reply").setAttribute("aria-hidden", "false");
+      }
+
+      // ===== Drafts list view =====
+      async function loadDraftsCount() {
+        try {
+          State.drafts = await apiJson("/api/drafts");
+        } catch (_) {
+          State.drafts = [];
+        }
+        const badge = $("drw_drafts_count");
+        if (badge) badge.textContent = State.drafts.length ? `(${State.drafts.length})` : "";
+      }
+
+      async function renderDraftsList() {
+        State.currentEmail = null;
+        $("title_main").textContent = "草稿箱";
+        $("title_sub").textContent = "";
+        $("btn_back").style.display = "";
+        $("btn_refresh").style.display = "none";
+        $("bottombar").style.display = "none";
+        $("main_scroll").classList.remove("with-bottombar");
+
+        const root = $("view_root");
+        root.innerHTML = `<div class="list-loading"><span class="spinner"></span> 加载中…</div>`;
+        try {
+          State.drafts = await apiJson("/api/drafts");
+        } catch (err) {
+          root.innerHTML = `<div class="list-empty">加载失败:${err.message}</div>`;
+          return;
+        }
+        // Keep the drawer badge in sync.
+        const badge = $("drw_drafts_count");
+        if (badge) badge.textContent = State.drafts.length ? `(${State.drafts.length})` : "";
+
+        if (State.drafts.length === 0) {
+          root.innerHTML = `<div class="list-empty">还没有草稿。<br>在写邮件时,离开前会自动保存到这里。</div>`;
+          return;
+        }
+
+        root.innerHTML = "";
+        for (const d of State.drafts) {
+          const subject = (d.subject || "").trim() || "(无主题)";
+          const preview = (d.body || "").trim().slice(0, 80).replace(/\s+/g, " ") || "(空正文)";
+          const to = d.to || "(无收件人)";
+          const row = document.createElement("div");
+          row.className = "mail-row";
+          row.innerHTML = `
+            <div class="dot-col"><div class="dot" style="background:transparent"></div></div>
+            <div class="body-col">
+              <div class="top-line">
+                <div class="from"></div>
+                <div class="time"></div>
+              </div>
+              <div class="subject"></div>
+              <div class="snippet"></div>
+            </div>
+            <button class="draft-del-btn" aria-label="删除草稿"
+              style="border:0;background:transparent;color:var(--danger);font-size:20px;padding:4px 10px;align-self:center">🗑</button>
+          `;
+          row.querySelector(".from").textContent = `→ ${to}`;
+          row.querySelector(".time").textContent = fmtTime(d.updated_at);
+          row.querySelector(".subject").textContent = subject;
+          row.querySelector(".snippet").textContent = preview;
+          row.addEventListener("click", (e) => {
+            if (e.target.classList.contains("draft-del-btn")) return;
+            location.hash = "#/draft/" + encodeURIComponent(d.id);
+          });
+          row.querySelector(".draft-del-btn").addEventListener("click", async (e) => {
+            e.stopPropagation();
+            if (!confirm("删除这份草稿?")) return;
+            try {
+              await apiJson(`/api/drafts/${encodeURIComponent(d.id)}`, { method: "DELETE" });
+              State.drafts = State.drafts.filter((x) => x.id !== d.id);
+              toast("已删除", "success");
+              renderDraftsList();
+            } catch (err) {
+              toast("删除失败:" + err.message, "error");
+            }
+          });
+          root.appendChild(row);
+        }
+      }
+
+      // ===== Sent (已发送) =====
+      function sentViewChrome(title, sub) {
+        State.currentEmail = null;
+        $("topbar_search").style.display = "none";
+        $("topbar_normal").style.display = "";
+        $("title_main").textContent = title;
+        $("title_sub").textContent = sub || "";
+        $("btn_back").style.display = "";
+        $("btn_refresh").style.display = "none";
+        $("bottombar").style.display = "none";
+        $("main_scroll").classList.remove("with-bottombar");
+      }
+
+      async function loadSent() {
+        const items = await apiJson("/api/sent");
+        State.sent = (Array.isArray(items) ? items : []).filter((x) => !x.deleted);
+        return State.sent;
+      }
+
+      async function renderSentList() {
+        sentViewChrome("📤 已发送");
+        const root = $("view_root");
+        root.innerHTML = `<div class="list-loading"><span class="spinner"></span> 加载中…</div>`;
+        try {
+          await loadSent();
+        } catch (err) {
+          root.innerHTML = `<div class="list-empty">加载失败:${escapeHtml(err.message)}</div>`;
+          return;
+        }
+        if (State.sent.length === 0) {
+          root.innerHTML = `<div class="list-empty">还没有已发送的邮件</div>`;
+          return;
+        }
+        root.innerHTML = "";
+        for (const m of State.sent) {
+          const row = document.createElement("div");
+          row.className = "mail-row";
+          row.innerHTML = `
+            <div class="dot-col"><div class="dot" style="background:transparent"></div></div>
+            <div class="body-col">
+              <div class="top-line">
+                <div class="from"></div>
+                <div class="time"></div>
+              </div>
+              <div class="subject"></div>
+              <div class="snippet"></div>
+              <div class="badges"></div>
+            </div>
+          `;
+          row.querySelector(".from").textContent = `致 ${m.to_email || "(无收件人)"}`;
+          row.querySelector(".time").textContent = fmtTime(m.sent_at);
+          row.querySelector(".subject").textContent = m.subject || "(无主题)";
+          row.querySelector(".snippet").textContent =
+            (m.body || "").trim().slice(0, 120).replace(/\s+/g, " ");
+          const attCount = Array.isArray(m.attachments) ? m.attachments.length : 0;
+          if (attCount > 0) {
+            const b = document.createElement("span");
+            b.className = "badge-attach";
+            b.textContent = `📎 ${attCount}`;
+            row.querySelector(".badges").appendChild(b);
+          }
+          row.onclick = () => { location.hash = "#/sent/" + encodeURIComponent(m.id); };
+          root.appendChild(row);
+        }
+      }
+
+      async function renderSentDetail(id) {
+        if (!State.sent || !State.sent.some((x) => x.id === id)) {
+          try { await loadSent(); } catch (_) {}
+        }
+        const m = (State.sent || []).find((x) => x.id === id);
+        if (!m) {
+          toast("未找到该邮件", "error");
+          location.hash = "#/sent";
+          return;
+        }
+        sentViewChrome(m.subject || "(无主题)", `致 ${m.to_email || ""}`);
+        const root = $("view_root");
+        root.innerHTML = `
+          <div class="read-header">
+            <h2 class="subject"></h2>
+            <div class="meta-row"><span class="label">收件</span><span class="val" id="sd_to"></span></div>
+            <div class="meta-row" id="sd_cc_row"><span class="label">抄送</span><span class="val" id="sd_cc"></span></div>
+            <div class="meta-row"><span class="label">时间</span><span class="val" id="sd_time"></span></div>
+          </div>
+          <div id="rd_attach_slot"></div>
+          <div class="read-body"><pre id="sd_body"></pre></div>
+        `;
+        root.querySelector(".subject").textContent = m.subject || "(无主题)";
+        $("sd_to").textContent = m.to_email || "";
+        if (m.cc_email) $("sd_cc").textContent = m.cc_email;
+        else $("sd_cc_row").style.display = "none";
+        $("sd_time").textContent = m.sent_at || "";
+        $("sd_body").textContent = m.body || "(空邮件)";
+        renderAttachments(m);
+      }
+
+      async function closeReply() {
+        // Flush any pending debounced save BEFORE the hash change wipes
+        // State.compose — otherwise the user loses the last few seconds
+        // of typing.
+        if (_draftSaveTimer) {
+          clearTimeout(_draftSaveTimer);
+          _draftSaveTimer = null;
+          try { await saveDraftNow(); } catch (_) {}
+        } else if (composerIsDirty() && !composerIsEmpty()) {
+          try { await saveDraftNow(); } catch (_) {}
+        }
+        // Hash change triggers the actual cleanup in router(). Pick the
+        // destination based on whether we came from a mail detail.
+        if (State.compose && (State.compose.mode === "reply" || State.compose.mode === "forward")
+            && State.compose.originalId) {
+          location.hash = "#/mail/" + encodeURIComponent(State.compose.originalId);
+        } else {
+          location.hash = "#/";
+        }
+      }
+
+      async function generateReply() {
+        if (!State.compose) return;
+        const intent = ($("rp_intent").value || "").trim();
+        if (!intent) {
+          toast(State.compose.mode === "reply" ? "请先填写回复意图"
+            : State.compose.mode === "forward" ? "请先填写转发说明" : "请先填写撰写意图", "error");
+          $("rp_intent").focus();
+          return;
+        }
+        const language = $("rp_lang").value || "zh";
+        const btn = $("rp_generate");
+        const oldLabel = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "生成中…";
+        try {
+          let url, payload;
+          if (State.compose.mode === "reply") {
+            url = `/api/emails/${encodeURIComponent(State.compose.originalId)}/generate-reply`;
+            payload = { intent, language };
+          } else {
+            url = "/api/compose-draft";
+            payload = { intent, language };
+          }
+          const res = await apiJson(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const newText = ((res.reply_text || res.body_text) || "").trimEnd();
+          const bodyEl = $("rp_body");
+          if (State.compose.mode === "reply" || State.compose.mode === "forward") {
+            // Splice: keep the quote block intact, replace above it.
+            const body = bodyEl.value;
+            const marker = State.compose.mode === "forward"
+              ? "-------- 转发邮件 --------"
+              : "-------- 原邮件 --------";
+            const idx = body.indexOf(marker);
+            if (idx >= 0) bodyEl.value = `${newText}\n\n${body.slice(idx)}`;
+            else bodyEl.value = newText;
+          } else {
+            bodyEl.value = newText;
+          }
+          // Persist the intent only AFTER a successful generation — same
+          // policy as desktop (`pushAutoReplyHistory` is called in the
+          // success branch), so failed/empty intents don't pollute the
+          // list. localStorage key matches desktop so the two UIs share
+          // one pool.
+          pushIntentHistory(intent);
+          toast("已生成草稿,请检查后发送", "success");
+        } catch (err) {
+          toast("生成失败:" + err.message, "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = oldLabel;
+        }
+      }
+
+      async function sendReply() {
+        if (!State.compose) return;
+        const to = ($("rp_to").value || "").trim();
+        const cc = ($("rp_cc").value || "").trim();
+        const subject = ($("rp_subject").value || "").trim();
+        const body = $("rp_body").value || "";
+        if (!to) { toast("收件人不能为空", "error"); return; }
+        if (!body.trim()) { toast("正文不能为空", "error"); return; }
+        const summary = cc ? `发送到 ${to}\n抄送: ${cc}` : `发送到 ${to} ?`;
+        if (!confirm(summary)) return;
+        // Background send: snapshot everything, close the composer right
+        // away and let the request finish on its own. On failure the
+        // content is saved to 草稿箱 so nothing typed is lost.
+        const c = State.compose;
+        const mode = c.mode;
+        const originalId = c.originalId || null;
+        const draftId = c.draftId || null;
+        const payload = { to, cc, subject, body };
+        if (mode === "reply" && originalId) payload.reply_to_inbox_id = originalId;
+        if (mode === "forward" && originalId) {
+          payload.forward_of_inbox_id = originalId;
+          if ($("rp_fwd_att_row").style.display !== "none" && $("rp_fwd_att").checked) {
+            payload.attach_from_inbox_id = originalId;
+          }
+        }
+        // Mark composer clean so closeReply doesn't save a draft we would
+        // immediately delete on success.
+        c.initial = snapshotComposerInitial();
+        if (_draftSaveTimer) { clearTimeout(_draftSaveTimer); _draftSaveTimer = null; }
+        closeReply();
+        toast("正在后台发送…", "info");
+        _bgSends++;
+        try {
+          await apiJson("/api/send", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          toast("发送成功,已存入「已发送」", "success");
+          State.sent = null;
+          if (draftId) {
+            try {
+              await apiJson(`/api/drafts/${encodeURIComponent(draftId)}`, { method: "DELETE" });
+            } catch (_) { /* non-fatal — a stale draft is cosmetic */ }
+            State.drafts = null;
+          }
+          if ((mode === "reply" || mode === "forward") && originalId) {
+            const orig = (State.allEmails || []).find((e) => e.id === originalId)
+              || (State.currentEmail && State.currentEmail.id === originalId ? State.currentEmail : null);
+            // Server flips 重要 mail to 已处理 on reply/forward; mirror it locally.
+            const patch = mode === "forward" ? { forwarded: true } : { replied: true };
+            if (orig && orig.important) patch.handled = true;
+            if (State.currentEmail && State.currentEmail.id === originalId) {
+              Object.assign(State.currentEmail, patch);
+            }
+            patchEmailInAll(originalId, patch);
+            // Refresh list + drawer counts (the mail may have just left 重要).
+            loadEmails({ quiet: true }).catch(() => {});
+          }
+        } catch (err) {
+          let saved = false;
+          try {
+            const d = await apiJson("/api/drafts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(draftId ? { id: draftId, to, cc, subject, body } : { to, cc, subject, body }),
+            });
+            saved = !!(d && d.id);
+            State.drafts = null;
+          } catch (_) {}
+          toast(
+            "发送失败:" + err.message + (saved ? "(内容已存入草稿箱)" : ""),
+            "error",
+            6000,
+          );
+        } finally {
+          _bgSends--;
+        }
+      }
+      let _bgSends = 0;
+      window.addEventListener("beforeunload", (ev) => {
+        if (_bgSends > 0) { ev.preventDefault(); ev.returnValue = ""; }
+      });
+
+      // ===== Pull-to-refresh =====
+      // Light touch: only arm when the main scroll is at the very top.
+      // Pull down > 60px → release triggers refresh. Keeps native momentum
+      // scrolling untouched for everything else.
+      (function installPtr() {
+        const main = $("main_scroll");
+        const ind = $("ptr_indicator");
+        let startY = null;
+        let armed = false;
+        let dist = 0;
+        main.addEventListener("touchstart", (e) => {
+          if (main.scrollTop > 0) { armed = false; return; }
+          startY = e.touches[0].clientY;
+          armed = true;
+          dist = 0;
+        }, { passive: true });
+        main.addEventListener("touchmove", (e) => {
+          if (!armed || startY === null) return;
+          const dy = e.touches[0].clientY - startY;
+          if (dy <= 0) { ind.classList.remove("active"); return; }
+          dist = Math.min(dy, 120);
+          ind.style.height = dist + "px";
+          ind.classList.add("active");
+          $("ptr_text").textContent = dist >= 60 ? "松开刷新" : "下拉刷新";
+        }, { passive: true });
+        main.addEventListener("touchend", async () => {
+          if (!armed) return;
+          const triggered = dist >= 60;
+          armed = false;
+          startY = null;
+          dist = 0;
+          ind.style.height = "";
+          ind.classList.remove("active");
+          if (triggered) {
+            $("ptr_text").textContent = "刷新中…";
+            await doRefresh();
+          }
+        }, { passive: true });
+      })();
+
+      // ===== Contacts picker (收件人 / 抄送) =====
+      const ContactsPicker = (() => {
+        let target = "rp_to";
+        let contacts = null;
+        const picked = new Map();  // email(lower) → "Name <email>"
+
+        function fmt(c) {
+          const name = (c.name || "").trim();
+          return name ? `${name.replace(/[<>,"]/g, " ").trim()} <${c.email}>` : c.email;
+        }
+        function inField() {
+          return new Set(parseAddressList($(target).value).map((a) => a.email));
+        }
+        function render() {
+          const q = ($("cs_search").value || "").trim().toLowerCase();
+          const list = $("cs_list");
+          list.innerHTML = "";
+          if (!contacts) {
+            list.innerHTML = `<div class="list-empty" style="padding:20px 0">加载中…</div>`;
+            return;
+          }
+          const already = inField();
+          const rows = contacts.filter((c) => !q
+            || (c.name || "").toLowerCase().includes(q)
+            || (c.email || "").toLowerCase().includes(q)
+            || (c.tags || []).some((t) => String(t).toLowerCase().includes(q)));
+          if (!rows.length) {
+            list.innerHTML = `<div class="list-empty" style="padding:20px 0">${
+              contacts.length ? "没有匹配的联系人" : "通讯录为空。可在电脑端「设置 → 通讯录」中添加。"}</div>`;
+            return;
+          }
+          for (const c of rows) {
+            const key = (c.email || "").toLowerCase();
+            const row = document.createElement("label");
+            row.className = "cs-row" + (already.has(key) ? " in-field" : "");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = picked.has(key);
+            cb.onchange = () => { cb.checked ? picked.set(key, fmt(c)) : picked.delete(key); updateDone(); };
+            const txt = document.createElement("div");
+            const n = document.createElement("div"); n.className = "cs-name"; n.textContent = c.name || c.email;
+            const m = document.createElement("div"); m.className = "cs-mail"; m.textContent = c.email;
+            txt.append(n, m);
+            row.append(cb, txt);
+            list.appendChild(row);
+          }
+        }
+        function updateDone() {
+          $("cs_done").textContent = picked.size ? `完成（${picked.size}）` : "完成";
+        }
+        async function open(fieldId) {
+          target = fieldId;
+          picked.clear();
+          updateDone();
+          $("cs_title").textContent = fieldId === "rp_cc" ? "📇 选择抄送人" : "📇 选择收件人";
+          $("cs_search").value = "";
+          if (document.activeElement) document.activeElement.blur();
+          $("contacts_sheet").classList.add("open");
+          $("contacts_sheet").setAttribute("aria-hidden", "false");
+          $("scrim").classList.add("open");
+          render();
+          try {
+            contacts = await apiJson("/api/contacts");
+          } catch (err) {
+            contacts = contacts || [];
+            toast("读取通讯录失败:" + err.message, "error");
+          }
+          render();
+        }
+        function close() {
+          $("contacts_sheet").classList.remove("open");
+          $("contacts_sheet").setAttribute("aria-hidden", "true");
+          if (!$("drawer").classList.contains("open")) $("scrim").classList.remove("open");
+        }
+        function done() {
+          const el = $(target);
+          const have = inField();
+          const add = [...picked.entries()].filter(([k]) => !have.has(k)).map(([, v]) => v);
+          if (add.length) {
+            const cur = el.value.trim().replace(/[,，]\s*$/, "");
+            el.value = cur ? `${cur}, ${add.join(", ")}` : add.join(", ");
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            toast(`已添加 ${add.length} 位`, "success");
+          }
+          close();
+        }
+        return { open, close, done, render, isOpen: () => $("contacts_sheet").classList.contains("open") };
+      })();
+
+      // ===== URL hash routing =====
+      function router() {
+        const h = location.hash || "#/";
+        const replyMatch = h.match(/^#\/reply\/(.+)$/);
+        if (replyMatch) {
+          openReply(decodeURIComponent(replyMatch[1])).catch((e) =>
+            toast("打开回复失败:" + e.message, "error"),
+          );
+          return;
+        }
+        const fwdMatch = h.match(/^#\/forward\/(.+)$/);
+        if (fwdMatch) {
+          openForward(decodeURIComponent(fwdMatch[1])).catch((e) =>
+            toast("打开转发失败:" + e.message, "error"),
+          );
+          return;
+        }
+        if (h === "#/compose") {
+          openCompose();
+          return;
+        }
+        const draftMatch = h.match(/^#\/draft\/(.+)$/);
+        if (draftMatch) {
+          // Need the drafts cached — if missing, fetch first.
+          (async () => {
+            if (!State.drafts || State.drafts.length === 0) await loadDraftsCount();
+            openDraftById(decodeURIComponent(draftMatch[1]));
+          })();
+          return;
+        }
+        if (h === "#/drafts") {
+          renderDraftsList();
+          return;
+        }
+        // Not on a composer route anymore — make sure the overlay is closed
+        // (handles the Back gesture from the reply/compose view).
+        if ($("view_reply").classList.contains("open")) {
+          $("view_reply").classList.remove("open");
+          $("view_reply").setAttribute("aria-hidden", "true");
+          State.compose = null;
+          State.replying = null;
+        }
+        if (h === "#/sent") {
+          renderSentList();
+          return;
+        }
+        const sentMatch = h.match(/^#\/sent\/(.+)$/);
+        if (sentMatch) {
+          renderSentDetail(decodeURIComponent(sentMatch[1]));
+          return;
+        }
+        const mailMatch = h.match(/^#\/mail\/(.+)$/);
+        if (mailMatch) {
+          renderDetail(decodeURIComponent(mailMatch[1])).catch((e) =>
+            toast("渲染失败:" + e.message, "error"),
+          );
+        } else {
+          State.currentEmail = null;
+          renderList();
+        }
+      }
+
+      // ===== Wire up DOM =====
+      $("btn_menu").onclick = openDrawer;
+      // The scrim is shared between drawer and importance sheet — close
+      // whichever is open.
+      $("scrim").onclick = (ev) => {
+        if ($("att_sheet").classList.contains("open")) {
+          // Ignore ghost / replayed clicks: need a real press on the scrim
+          // after the sheet opened, and not in the first instant.
+          if (attSheetJustOpened() || !attPressedOn($("scrim"))) {
+            AttDbg.log("scrim-ignored", ev);
+            return;
+          }
+          closeAttachmentSheet("scrim");
+        }
+        if (ContactsPicker.isOpen()) ContactsPicker.close();
+        if ($("intent_sheet").classList.contains("open")) closeIntentSheet();
+        if ($("imp_sheet").classList.contains("open")) closeImportanceSheet();
+        if ($("drawer").classList.contains("open")) closeDrawer();
+      };
+      $("btn_back").onclick = goBack;
+      $("btn_refresh").onclick = doRefresh;
+      $("drw_receive").onclick = doReceive;
+      $("drw_compose").onclick = () => {
+        closeDrawer();
+        location.hash = "#/compose";
+      };
+      $("drw_drafts").onclick = () => {
+        closeDrawer();
+        location.hash = "#/drafts";
+      };
+      $("drw_sent").onclick = () => {
+        closeDrawer();
+        location.hash = "#/sent";
+      };
+      // Draft auto-save: watch the three fields the user can edit and
+      // schedule a debounced save after each input. Listeners stay installed
+      // for the life of the page; saveDraftNow guards on State.compose and
+      // dirty-check so events fired outside a composer session no-op.
+      $("rp_to").addEventListener("input", scheduleDraftSave);
+      $("rp_cc").addEventListener("input", scheduleDraftSave);
+      $("rp_subject").addEventListener("input", scheduleDraftSave);
+      $("rp_body").addEventListener("input", scheduleDraftSave);
+      $("rp_reply_all_btn").onclick = fillReplyAll;
+      $("rp_pick_to").onclick = () => ContactsPicker.open("rp_to");
+      $("rp_pick_cc").onclick = () => ContactsPicker.open("rp_cc");
+      $("cs_cancel").onclick = () => ContactsPicker.close();
+      $("cs_done").onclick = () => ContactsPicker.done();
+      $("cs_search").addEventListener("input", () => ContactsPicker.render());
+      $("act_forward").onclick = () => {
+        if (!State.currentEmail) return;
+        location.hash = "#/forward/" + encodeURIComponent(State.currentEmail.id);
+      };
+      $("rp_history_btn").onclick = openIntentSheet;
+      $("intent_sheet_close").onclick = closeIntentSheet;
+      $("btn_search").onclick = openSearchMode;
+      $("btn_search_exit").onclick = closeSearchMode;
+      $("btn_search_clear").onclick = clearSearchInput;
+      $("search_input").addEventListener("input", onSearchInput);
+      $("drw_logout").onclick = doLogout;
+      $("acct_select").onchange = (e) => switchAccount(e.target.value);
+      $("act_reply").onclick = () => {
+        if (!State.currentEmail) return;
+        location.hash = "#/reply/" + encodeURIComponent(State.currentEmail.id);
+      };
+      $("act_toggle_important").onclick = toggleImportant;
+      $("act_toggle_read").onclick = toggleRead;
+      $("act_toggle_handled").onclick = toggleHandled;
+      $("act_delete").onclick = deleteCurrent;
+      $("imp_sheet_skip").onclick = () => confirmSuggest("skip");
+      $("imp_sheet_reuse").onclick = () => confirmSuggest("reuse");
+      $("imp_sheet_add").onclick = () => confirmSuggest("add");
+      $("rp_back").onclick = closeReply;
+      $("rp_send").onclick = sendReply;
+      $("rp_generate").onclick = generateReply;
+      // Sheet buttons ignore taps in the guard window right after opening
+      // (same ghost-click problem as the scrim).
+      const attGuarded = (fn) => (ev) => {
+        if (attSheetJustOpened() || !attPressedOn(ev.currentTarget)) {
+          AttDbg.log("btn-ignored", ev);
+          return;
+        }
+        return fn(ev);
+      };
+      $("att_sheet_open").onclick = attGuarded(attachmentOpenInline);
+      $("att_sheet_share").onclick = attGuarded(attachmentShare);
+      $("att_sheet_download").onclick = attGuarded(attachmentForceDownload);
+      $("att_sheet_cancel").onclick = attGuarded(() => closeAttachmentSheet("cancel"));
+      // Restored from bfcache (back from the attachment tab): make sure no
+      // half-open overlay state survives.
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        const sh = $("att_sheet");
+        if (sh.classList.contains("open")) {
+          // Force a fresh layer for an already-open sheet too.
+          sh.classList.add("sheet-off"); void sh.offsetHeight; sh.classList.remove("sheet-off");
+        }
+      });
+      window.addEventListener("pageshow", (ev) => {
+        if (ev.persisted && $("att_sheet").classList.contains("open")) closeAttachmentSheet("pageshow");
+      });
+      window.addEventListener("hashchange", router);
+
+      // Escape key on physical keyboards closes the open overlay.
+      // Mostly for dev testing in desktop devtools.
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if ($("att_sheet").classList.contains("open")) closeAttachmentSheet("escape");
+          else if (ContactsPicker.isOpen()) ContactsPicker.close();
+          else if ($("intent_sheet").classList.contains("open")) closeIntentSheet();
+          else if ($("imp_sheet").classList.contains("open")) closeImportanceSheet();
+          else if ($("view_reply").classList.contains("open")) closeReply();
+          else if ($("drawer").classList.contains("open")) closeDrawer();
+          else if ($("topbar_search").style.display !== "none") closeSearchMode();
+          else if (State.currentEmail) goBack();
+        }
+      });
+
+      // ===== Boot =====
+      (async () => {
+        try {
+          await loadAuth();
+          await loadAccounts();
+          await loadFolders();
+          await loadEmails();
+          router();  // initial route
+          // Fire-and-forget: if a receive is already in flight on the server
+          // (started from desktop, or left running when the user backgrounded
+          // this tab), pick it up so the drawer button reflects its progress
+          // and the list refreshes on completion.
+          reattachActiveReceiveTask();
+          installAutoReceiveFollower();
+        } catch (err) {
+          if (err && err.message !== "unauthenticated") {
+            toast("加载失败:" + err.message, "error");
+          }
+        }
+      })();
+    </script>
+  </body>
+</html>
