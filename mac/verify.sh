@@ -7,9 +7,10 @@ echo "Checking in $DIR"
 ditto -x -k "${1:?Provide the ZIP path}" "$DIR"
 APP="$DIR/XEmail.app"
 codesign --verify --deep --strict --verbose=2 "$APP"
-lipo -verify_arch arm64 "$APP/Contents/MacOS/XEmail"
+# Apple cctools parses every argument after -verify_arch as an architecture.
+lipo "$APP/Contents/MacOS/XEmail" -verify_arch arm64
 while IFS= read -r -d '' lib; do
-  lipo -verify_arch arm64 "$lib"
+  lipo "$lib" -verify_arch arm64
 done < <(find "$APP/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
 [[ ! -e "$APP/Contents/Resources/app/data" ]]
 if [[ $(uname -m) == x86_64 ]]; then
