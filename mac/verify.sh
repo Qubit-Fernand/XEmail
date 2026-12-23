@@ -8,7 +8,19 @@ ditto -x -k "${1:?Provide the ZIP path}" "$DIR"
 APP="$DIR/XEmail.app"
 codesign --verify --deep --strict --verbose=2 "$APP"
 lipo -verify_arch arm64 "$APP/Contents/MacOS/XEmail"
+while IFS= read -r -d '' lib; do
+  lipo -verify_arch arm64 "$lib"
+done < <(find "$APP/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
 [[ ! -e "$APP/Contents/Resources/app/data" ]]
+if [[ $(uname -m) == x86_64 ]]; then
+  # Intel cannot execute an arm64 app. Run its archived backend with native dependencies.
+  echo 'Intel host: testing archived source with a separate x86_64 Python environment.'
+  uv venv --python 3.12.13 "$DIR/host"
+  uv pip install --python "$DIR/host/bin/python" -r mac/requirements.lock
+  export XEMAIL_TEST_PYTHON="$DIR/host/bin/python"
+else
+  unset XEMAIL_TEST_PYTHON
+fi
 bash mac/serve.sh "$APP" >"$DIR/server.log" 2>&1 &
 pid=$!
 finish() {

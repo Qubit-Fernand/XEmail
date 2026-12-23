@@ -6,8 +6,8 @@
 
 - **下载**　打开 [Actions](https://github.com/Qubit-Fernand/XEmail/actions/workflows/macos.yml)，进入最近一次成功的构建，在 Artifacts 中下载 `XEmail-AppleMail-arm64.zip`。解压后将 XEmail.app 拖到“应用程序”。支持 Apple Silicon、macOS 14.5 及以上。应用内置 Python，采用本地 ad hoc 签名，未经 Apple 公证。
 - **外观**　默认跟随系统，设置页可切换深浅色和原版收件箱。左下角太阳按钮轮换外观。右上角筛选按钮展开原工具栏，省略号展开邮件操作。HTML 邮件保留浅色背景。远程模式使用服务端部署的界面。
-- **构建**　在装有 Xcode 命令行工具和 uv 的 Apple Silicon Mac 上运行 `bash mac/package.sh`。脚本从当前 Git 提交提取应用源码，输出到新建的临时目录，也可传入一个空的输出目录。修改应用源码后先提交再构建。每次推送到 `apple-mail` 都会自动构建和验证，产物保留 30 天。
-- **验证**　运行 `bash mac/verify.sh /path/to/XEmail-AppleMail-arm64.zip` 校验解压签名、架构、启动和静态资源。可选加 `--ui` 在 Chrome 中用虚构邮箱和本地 IMAP、SMTP 服务测试。需要 Node、Chrome 和 playwright-core，可用 `PLAYWRIGHT_PATH` 指向模块。测试使用本机端口 18974、18977 和 18978。
+- **构建**　在装有 Xcode 命令行工具和 uv 的 Mac 上运行 `bash mac/package.sh`。脚本从当前 Git 提交提取应用源码，输出到新建的临时目录，也可传入一个空的输出目录。修改应用源码后先提交再构建。每次推送到 `apple-mail` 都会自动构建和验证，产物保留 30 天。GitHub Actions 使用 Intel Mac 交叉编译，目标平台仍为 Apple Silicon。
+- **验证**　运行 `bash mac/verify.sh /path/to/XEmail-AppleMail-arm64.zip` 校验解压签名、启动器及动态库的 ARM64 架构和静态资源。在 Apple Silicon 上直接启动包内后端，在 Intel 上用独立的原生 Python 环境启动包内的后端源码。可选加 `--ui` 在 Chrome 中用虚构邮箱和本地 IMAP、SMTP 服务测试。需要 Node、Chrome 和 playwright-core，可用 `PLAYWRIGHT_PATH` 指向模块。测试使用本机端口 18974、18977 和 18978。
 - **同步**　`main` 保留上游历史，定制工作在 `apple-mail`。将原作者仓库配置为 `upstream`，个人 Fork 配置为 `origin`。工作区干净时可按以下顺序更新，遇到冲突先解决并重新验证。
 
 ```sh

@@ -2,7 +2,8 @@
 # Always stage in a fresh directory outside cloud-synced source trees.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ "$(uname -sm)" == 'Darwin arm64' ]] || { echo 'Requires Apple Silicon macOS' >&2; exit 1; }
+[[ "$(uname -s)" == Darwin ]] || { echo 'Requires macOS' >&2; exit 1; }
+export MACOSX_DEPLOYMENT_TARGET=14.5
 OUT="${1:-$(mktemp -d /tmp/xemail-build.XXXXXXXX)}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
@@ -19,13 +20,19 @@ L="$R/python/lib/python3.12"
 PY_VERSION=3.12.13
 uv python install "$PY_VERSION" --no-bin
 P="$(uv python find --managed-python "$PY_VERSION")"
-PREFIX="$("$P" -c 'import sys; print(sys.prefix)')"
+# Host tools run natively. Only the ARM64 distribution goes in the app.
+TARGET="cpython-$PY_VERSION-macos-aarch64-none"
+uv python install --install-dir "$OUT/target-python" --no-bin "$TARGET"
+PREFIX="$OUT/target-python/$TARGET"
 mkdir -p "$C/MacOS" "$R/app" "$L" "$C/Frameworks"
 cp "$PREFIX/lib/libpython3.12.dylib" "$C/Frameworks/"
 install_name_tool -id '@executable_path/../Frameworks/libpython3.12.dylib' "$C/Frameworks/libpython3.12.dylib"
 rsync -a --exclude='__pycache__' --exclude=site-packages --exclude='_tkinter*' "$PREFIX/lib/python3.12/" "$L/"
 # Never sign a hardlink into the shared uv cache.
-uv pip install --python "$P" --link-mode copy --target "$L/site-packages" -r mac/requirements.lock
+# proxy-tools is a pure Python sdist. Require wheels for all native libraries.
+uv pip install --python "$P" --link-mode copy --target "$L/site-packages" \
+  --python-platform aarch64-apple-darwin --only-binary :all: --no-binary proxy-tools \
+  -r mac/requirements.lock
 find "$L" "$C/Frameworks" -type f \( -name '*.dylib' -o -name '*.so' \) -exec codesign --force --sign - --timestamp=none {} +
 clang -arch arm64 -mmacosx-version-min=14.5 -O2 -I"$PREFIX/include/python3.12" \
   mac/launcher.c "$C/Frameworks/libpython3.12.dylib" -o "$C/MacOS/XEmail"
@@ -33,7 +40,8 @@ clang -arch arm64 -mmacosx-version-min=14.5 -O2 -I"$PREFIX/include/python3.12" \
 git archive --format=tar HEAD app web desktop docs README.md LICENSE requirements.txt | tar -xf - -C "$R/app"
 git rev-parse --short=12 HEAD > "$R/app/VERSION"
 sips -s format png -Z 1024 "$R/app/web/logo.svg" --out "$OUT/icon.png" >/dev/null
-PYTHONPATH="$L/site-packages" "$P" -B - "$C" "$OUT/icon.png" <<'PY'
+uv run --no-project --python "$P" --with "$(grep '^pillow==' mac/requirements.lock)" \
+  python -B - "$C" "$OUT/icon.png" <<'PY'
 import pathlib, plistlib, sys, time
 from PIL import Image
 contents = pathlib.Path(sys.argv[1])
