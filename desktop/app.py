@@ -1439,7 +1439,7 @@ _mirror_shell.install_js_api_methods(JsApi, lambda: _SHELL)
 
 
 def run() -> None:
-    global _SHELL
+    global _SHELL, PORT
     try:
         import webview  # type: ignore
     except ImportError as exc:
@@ -1447,6 +1447,11 @@ def run() -> None:
             "缺少 pywebview 依赖。请先执行：pip install -r requirements.txt"
         ) from exc
 
+    # Do not reuse or stop an unrelated local service on the default port.
+    if "XEMAIL_PORT" not in os.environ and _is_tcp_port_busy(HOST, PORT):
+        with socket.socket() as probe:
+            probe.bind((HOST, 0))
+            PORT = probe.getsockname()[1]
     base_url = f"http://{HOST}:{PORT}"
     backend_data_dir = _resolve_backend_data_dir()
     _maybe_migrate_legacy_data(backend_data_dir)

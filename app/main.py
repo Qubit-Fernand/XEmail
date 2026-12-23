@@ -637,6 +637,13 @@ WEB_RUNTIME_STATUS_CSS = WEB_DIR / "runtime_status.css"
 BUILD_VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
 
 
+@app.get("/appearance/{asset}")
+def appearance_asset(asset: str) -> FileResponse:
+    if asset not in {"appearance.css", "appearance.js", "mail.css", "mail.js"}:
+        raise HTTPException(status_code=404, detail="Unknown appearance asset")
+    return FileResponse(WEB_DIR / asset, headers=_NO_HTML_CACHE_HEADERS)
+
+
 @app.get("/i18n.js")
 def i18n_js() -> FileResponse:
     if not WEB_I18N.exists():

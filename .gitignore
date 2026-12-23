@@ -28,3 +28,22 @@ data/attachments/*
 
 # Build-time desktop server URL (written by package_installers.sh)
 desktop/default_server_url.txt
+
+# Local macOS builds, tests, runtime state, and credentials
+/build/
+/mac/node_modules/
+*.app/
+*.dmg
+*.zip
+*.pkg
+*.log
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key

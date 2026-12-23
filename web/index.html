@@ -3257,6 +3257,9 @@
       }
     </style>
     <script src="/i18n.js"></script>
+    <script src="/appearance/appearance.js"></script>
+    <link rel="stylesheet" href="/appearance/appearance.css" />
+    <script defer src="/appearance/mail.js"></script>
   </head>
   <body>
     <div class="app">
@@ -4681,7 +4684,7 @@
       // trip. Set to false in finally{} so a thrown error still clears
       // the state and shows the real (empty or errored) UI.
       let BOOT_LOADING = true;
-      let currentFolder = "__important__";
+      let currentFolder = window.XEmailAppearance?.classic() ? "__important__" : "__all__";
       let currentEmailId = null;
       let currentThreadKey = null;
       let MERGE_THREAD_VIEW = true;
@@ -10676,7 +10679,7 @@
         return `
           <div class="mail-item ${active} ${unreadCls}" data-id="${escapeHtml(item.id)}"${threadAttr}>
             <div class="row1">
-              <div class="who">${escapeHtml(fromName(item.from_email))}</div>
+              <div class="who">${escapeHtml(fromName(item.from_raw || item.from_email))}</div>
               <div class="time">${escapeHtml(formatTime(rowTime))}</div>
             </div>
             <div class="subject">${importantBadge}${indicatorHtml}${escapeHtml(titleText)}</div>

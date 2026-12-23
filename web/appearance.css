@@ -1,0 +1,174 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f5f6fa, #1c1c1e);
+  --surface: light-dark(#fff, #1d1d1f);
+  --surface-muted: light-dark(#f6f6f8, #2a2a2d);
+  --text: light-dark(#1c1c1e, #f3f3f5);
+  --text-muted: light-dark(#696970, #ababaf);
+  --text-subtle: light-dark(#808088, #a0a0a6);
+  --border: light-dark(#e3e3e6, #373739);
+  --border-strong: light-dark(#d2d2d6, #48484d);
+  --primary: light-dark(#0075e9, #409cff);
+  --primary-soft: light-dark(#e8f2ff, #223c5a);
+  --tool: light-dark(#424348, #dedee2);
+  --list: light-dark(#fff, #232326);
+  --glass: light-dark(#eff2f7, #28292e);
+  --soft: light-dark(#141c2910, #ffffff12);
+  --strip: light-dark(#007aff23, #3895ff30);
+  --bar: 64px;
+}
+html[data-mode="dark"] {
+  color-scheme: dark;
+}
+html[data-mode="light"] {
+  color-scheme: light;
+}
+html body,
+body button,
+body input,
+body select,
+.app,
+.app .text-body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:root {
+  --danger: light-dark(#c83230, #ff7973);
+  --danger-soft: light-dark(#ffebeb, #502d2f);
+  --success: light-dark(#148745, #5cd486);
+  --primary-hover: light-dark(#0061cd, #2489fb);
+  --radius: 10px;
+  accent-color: var(--primary);
+}
+body
+  input:not(
+    [type="radio"],
+    [type="checkbox"],
+    [type="range"],
+    [type="file"],
+    [type="button"],
+    [type="submit"]
+  ),
+body textarea,
+body select {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+body .btn:not(.btn-primary, .btn-danger, .active, .important-on, .btn-ghost) {
+  background-color: var(--surface-muted);
+  color: var(--text);
+  border-color: var(--border);
+}
+body .btn:not(.btn-primary, .btn-danger):hover {
+  background-color: var(--soft);
+}
+html[data-mode="dark"]
+  :is(
+    .card,
+    .tab.active,
+    .btn-secondary,
+    .modal,
+    .popover,
+    .compose-modal,
+    .ai-pane,
+    .context-menu,
+    .move-menu-list,
+    .move-menu-list button,
+    .mail-context-menu,
+    .attach-context-menu,
+    .prompts,
+    .prompts-head,
+    .detail-empty,
+    .compose-toolbar,
+    .detail-body,
+    .compose-form,
+    .sidebar,
+    .list-header,
+    .maillist,
+    .detail,
+    .addr-chip,
+    .settings-header,
+    .toolbar .account-switcher
+  ) {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+html[data-mode="dark"] :is(button, input, textarea, select):disabled {
+  opacity: 0.66;
+}
+html[data-mode="dark"] :is(a:not(.btn), .link) {
+  color: var(--primary);
+}
+html[data-mode="dark"]
+  :is(
+    code,
+    pre,
+    .help-body,
+    .reply-history,
+    .prompt-card,
+    .field-config,
+    .runtime-pill,
+    .tab,
+    .hintbox
+  ) {
+  background-color: var(--surface-muted);
+  color: var(--text);
+}
+html[data-mode="dark"]
+  :is(
+    [style*="background:#fff"],
+    [style*="background: #fff"],
+    [style*="background:white"],
+    [style*="background: white"]
+  ) {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+}
+html[data-mode="dark"]
+  :is(
+    [style*="color:#1f2937"],
+    [style*="color: #1f2937"],
+    [style*="color:#374151"],
+    [style*="color:#111827"]
+  ) {
+  color: var(--text) !important;
+}
+html[data-mode="dark"] :is(.btn-primary, .btn-danger) {
+  color: white;
+}
+body .card {
+  border-radius: 16px;
+}
+body:has(#form_setup) {
+  background:
+    radial-gradient(ellipse at 12% 4%, var(--strip), transparent 70%), var(--bg);
+}
+body:has(#form_setup) .card {
+  padding: 32px;
+  box-shadow: 0 14px 60px #111a2e13;
+}
+body:has(#form_setup) .brand img {
+  height: 40px;
+  width: 40px;
+}
+body:has(#form_setup) input {
+  border-radius: 8px;
+}
+#appearance-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#appearance-options select {
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+#detail_iframe {
+  color-scheme: light;
+  background: #fff;
+}
